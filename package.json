@@ -21,7 +21,7 @@
     "prebuild:assets:win-cpu": "bash scripts/build-whisper.sh win-x64-cpu && bash scripts/build-miniaudio.sh win-x64-cpu && bash scripts/prepare-models.sh && python scripts/prepare-nemotron.py win-x64-cpu && python scripts/prepare-summary-runtime.py win-x64-cpu && python scripts/prepare-windows-runtime.py win-x64-cpu",
     "make": "electron-forge make",
     "make:mac": "npm run build && cross-env BUILD_VARIANT=mac-arm64 electron-forge make --platform=darwin --arch=arm64",
-    "make:win-gpu": "npm run build && cross-env BUILD_VARIANT=win-x64-gpu electron-forge make --platform=win32 --arch=x64",
+    "make:win-gpu": "npm run build && cross-env BUILD_VARIANT=win-x64-gpu electron-forge make --platform=win32 --arch=x64 && node scripts/make-win-gpu-setup.cjs",
     "make:win-cpu": "npm run build && cross-env BUILD_VARIANT=win-x64-cpu electron-forge make --platform=win32 --arch=x64",
     "make:mac-dev": "npm run build && electron-forge make --platform=darwin --arch=arm64",
     "measure:speaker:installer": "node scripts/measure-speaker-installer.cjs",
