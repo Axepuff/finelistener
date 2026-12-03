@@ -13,7 +13,7 @@ Tag runs upload the complete asset set to a **draft** GitHub Release. Versions c
 
 Windows preparation bundles the Visual C++/OpenMP libraries beside native helpers and CUDA runtime libraries beside Whisper in the GPU build. Whisper loads GPU backends as optional modules so a missing graphics driver does not block CPU startup. Before uploading Windows artifacts, CI loads the packaged transcription model with a system-only `PATH`. For the GPU build, CI runs the installer, compares the installed files to the packaged application and loads the installed model on a runner without an NVIDIA driver.
 
-`npm run make:win-gpu` uses Inno Setup 6 to make a per-user offline installer from the same package as the GPU ZIP. GitHub's Windows Server 2022 runner includes the compiler. To build locally, install Inno Setup 6 or add `ISCC.exe` to `PATH`.
+`npm run make:win-gpu` uses Inno Setup to make a per-user offline installer from the same package as the GPU ZIP. GitHub's Windows Server 2022 runner includes the compiler. To build locally, install Inno Setup 6.3 or later. Add `ISCC.exe` to `PATH` if it is outside the default Inno Setup 6 location.
 
 The minimal CUDA installation in CI omits `EULA.txt`, so the workflow downloads the matching official CUDA 12.4 license with a pinned SHA-256 before compiling and passes it to runtime preparation. Local full-toolkit builds use their installed `EULA.txt` by default.
 
