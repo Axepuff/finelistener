@@ -1,6 +1,6 @@
 import type { SessionDetails, SessionRawSpan, SessionSpeakerAssignment } from 'electron/src/types/sessions';
-import { defaultRecordingSummaryOptions, isRecordingSummaryOptions, recordingSummaryGenerationVersion, sameRecordingSummaryOptions, type RecordingSummaryOptions } from '../../../electron/src/types/summaryOptions';
-import { SUMMARY_MODEL_ARTIFACT } from '../../../electron/src/types/summaryModel';
+import { defaultRecordingSummaryOptions, isRecordingSummaryOptions, sameRecordingSummaryOptions, type RecordingSummaryOptions } from '../../../electron/src/types/summaryOptions';
+import { supportsSummaryDraft } from '../../../electron/src/types/summaryModel';
 import type { AnalyzeSpeakersOptions } from 'electron/src/types/transcription';
 import type { UiPreferenceKey, UiPreferenceValueMap } from 'electron/src/types/uiPreferences';
 import type { WhisperModelName } from 'electron/src/types/whisper';
@@ -14,6 +14,7 @@ import {
 } from 'renderer/src/features/transcribe-state/src/model/transcriptionWorkflow';
 import { ActivityLogStore } from './activityLogStore';
 import { ForegroundOperationStore } from './foregroundOperationStore';
+import { ObsidianExportStore } from './obsidianExportStore';
 import type { RendererAdapter } from './rendererAdapter';
 import { SessionsStore } from './sessionsStore';
 import { SummaryStore } from './summaryStore';
@@ -50,6 +51,8 @@ export class AppStore {
 
     readonly transcription: TranscriptionStore;
 
+    readonly obsidian: ObsidianExportStore;
+
     readonly speakers: SpeakerAnalysisStore;
 
     readonly summary: SummaryStore;
@@ -82,6 +85,11 @@ export class AppStore {
     constructor(private readonly adapter: RendererAdapter | null) {
         this.sessions = new SessionsStore(adapter);
         this.transcription = new TranscriptionStore(adapter, this.activityLog);
+        this.obsidian = new ObsidianExportStore(adapter?.obsidian, () => {
+            const session = this.workspace.activeSession;
+            const transcript = this.transcription.savedTranscript;
+            return this.canExportObsidian && session && transcript ? { id: session.id, title: session.title, transcript } : null;
+        });
         this.speakers = new SpeakerAnalysisStore(adapter);
         this.summary = new SummaryStore(adapter, this.operations, this.activityLog, (sessionId, prompt) => {
             const options = { ...defaultRecordingSummaryOptions, prompt };
@@ -114,6 +122,7 @@ export class AppStore {
             workspace: false,
             sessions: false,
             transcription: false,
+            obsidian: false,
             speakers: false,
             summary: false,
             transcriptionControl: false,
@@ -173,6 +182,11 @@ export class AppStore {
         }
     }
 
+    get canExportObsidian(): boolean {
+        return Boolean(this.adapter && this.workspace.activeSessionId && !this.exportBlockReason
+            && this.transcription.savedTranscript?.segments.some((segment) => segment.text.trim()));
+    }
+
     get lifecycleState(): TranscriptionLifecycleState {
         if (this.operations.kind === 'importing' || this.operations.kind === 'opening-session') return 'importing';
         if (this.operations.kind === 'transcribing') return 'transcribing';
@@ -224,6 +238,7 @@ export class AppStore {
         this.unsubscribeFunctions.forEach((unsubscribe) => unsubscribe());
         this.unsubscribeFunctions = [];
         this.transcription.dispose();
+        this.obsidian.dismiss();
         this.speakers.dispose();
         this.summary.dispose();
         this.whisperModels.dispose();
@@ -329,6 +344,7 @@ export class AppStore {
 
                 if (this.workspace.activeSessionId === sessionId) {
                     this.workspace.clearWorkspace();
+                    this.obsidian.dismiss();
                     this.summary.leaveSession();
                     this.transcription.clear();
                 }
@@ -783,6 +799,7 @@ export class AppStore {
             console.error('Failed to clear the active session', error);
         });
         this.workspace.clearWorkspace();
+        this.obsidian.dismiss();
         this.summary.leaveSession();
         this.transcription.clear();
 
@@ -794,9 +811,7 @@ export class AppStore {
         const transcript = this.transcription.savedTranscript;
         const draft = transcript?.summaryDraft;
         // The main-process reader validates exact source hashes, cursor coverage and provenance.
-        if (this.disposed || !this.canSummarize || !draft || draft.model !== SUMMARY_MODEL_ARTIFACT.name
-            || draft.generationVersion !== recordingSummaryGenerationVersion || draft.progress.version !== 1
-            || !isRecordingSummaryOptions(draft.options)) return undefined;
+        if (this.disposed || !this.canSummarize || !draft || !supportsSummaryDraft(draft)) return undefined;
         const options = Object.freeze({ ...draft.options });
         const operationRevision = this.operations.revision;
         return { options, onContinue: () => {
@@ -916,6 +931,7 @@ export class AppStore {
     }
 
     private acceptSession(session: SessionDetails): void {
+        if (this.workspace.activeSessionId !== session.id) this.obsidian.dismiss();
         if (this.workspace.activeSessionId !== session.id) this.summary.leaveSession();
         else this.summary.clearError();
         void this.adapter?.setActiveSession(session.id).catch((error: unknown) => {
