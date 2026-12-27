@@ -213,8 +213,24 @@ jobs:
         shell: bash
         run: npm run make:win-gpu
 
-      - name: Check packaged Whisper without developer PATH
-        run: python scripts/smoke-whisper.py out/Finelistener-win32-x64/resources/whisper out/Finelistener-win32-x64/resources/models/ggml-base.bin --require-no-nvidia-driver
+      - name: Check GPU Setup and installed Whisper
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path -LiteralPath 'out/make/FineListener-GPU-Setup.exe').Path
+          $source = (Resolve-Path -LiteralPath 'out/Finelistener-win32-x64').Path
+          $installed = Join-Path $env:RUNNER_TEMP ('finelistener-gpu-' + [guid]::NewGuid())
+          $installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=`"$installed`"")
+          $result = Start-Process -FilePath $setup -ArgumentList $installArgs -Wait -PassThru -WindowStyle Hidden
+          if ($result.ExitCode -ne 0) { throw "GPU Setup failed with exit code $($result.ExitCode)" }
+          foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File -Force) {
+            $relative = [IO.Path]::GetRelativePath($source, $file.FullName)
+            $target = Join-Path $installed $relative
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+              throw "GPU Setup did not correctly install '$relative'."
+            }
+          }
+          python scripts/smoke-whisper.py "$installed/resources/whisper" "$installed/resources/models/ggml-base.bin" --require-no-nvidia-driver
 
       - name: Upload Nemotron component
         uses: actions/upload-artifact@v4
