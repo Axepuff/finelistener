@@ -58,6 +58,25 @@ function createMainWindow(): void {
         },
     });
 
+    const contents = mainWindow.webContents;
+    contents.on('will-navigate', (event) => event.preventDefault());
+    contents.setWindowOpenHandler(({ url }) => {
+        const target = URL.parse(url);
+        if (target?.protocol === 'https:') {
+            void shell.openExternal(target.href).catch((error: unknown) => console.error('Failed to open external link', error));
+        }
+        return { action: 'deny' };
+    });
+
+    // Copy uses the web clipboard API. Recording permissions are handled by native capture adapters.
+    const canCopy = (sender: Electron.WebContents | null, permission: string, isMainFrame: boolean) =>
+        sender === contents && isMainFrame && permission === 'clipboard-sanitized-write';
+    contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
+        canCopy(sender, permission, details.isMainFrame));
+    contents.session.setPermissionRequestHandler((sender, permission, callback, details) => {
+        callback(canCopy(sender, permission, details.isMainFrame));
+    });
+
     if (!IS_DEV) {
         mainWindow.loadFile(RENDERER_DIST_INDEX).catch((err) => console.error('[loadFile]', err));
     } else {
@@ -92,21 +111,6 @@ app.whenReady()
             if (!isQuitting && BrowserWindow.getAllWindows().length === 0) {
                 createMainWindow();
             }
-        });
-
-        app.on('web-contents-created', (_e, contents) => {
-            contents.on('will-navigate', (event) => event.preventDefault());
-            contents.setWindowOpenHandler(({ url }) => {
-                shell.openExternal(url).catch(() => void 0);
-
-                return { action: 'deny' };
-            });
-            contents.session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
-                const requestUrl = 'requestingUrl' in details ? details.requestingUrl : undefined;
-
-                console.log('[permission]', permission, requestUrl ?? 'unknown', details);
-                callback(false);
-            });
         });
 
         const playbackFiles = new PlaybackFiles();

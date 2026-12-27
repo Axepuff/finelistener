@@ -26,7 +26,10 @@ vi.mock('electron', () => ({
         loadURL = () => Promise.resolve();
         on = vi.fn();
         isDestroyed = () => false;
-        webContents = { isDestroyed: () => false, send: vi.fn() };
+        webContents = {
+            isDestroyed: () => false, send: vi.fn(), on: vi.fn(), setWindowOpenHandler: vi.fn(),
+            session: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() },
+        };
     },
     screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1200, height: 800 } }) },
     protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
