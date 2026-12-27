@@ -8,6 +8,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 MinVersion=10.0.18362
 OutputBaseFilename=FineListener-GPU-Setup
+SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\Finelistener.exe
 Compression=lzma2/fast
 SolidCompression=yes
