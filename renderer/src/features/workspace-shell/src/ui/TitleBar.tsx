@@ -4,6 +4,7 @@ import { formatRecordingClock, useSystemAudioRecorder } from '@~/recorder';
 import { observer } from 'mobx-react-lite';
 import React, { useLayoutEffect, useRef } from 'react';
 import { useAppStore } from 'renderer/src/AppContext';
+import appIcon from 'renderer/src/icon.svg';
 import { SHELL_SIZES } from '../model/shellSizes';
 import './TitleBar.css';
 
@@ -66,7 +67,10 @@ export const TitleBar: React.FC = observer(() => {
                 borderBottom: 'var(--brand-line-width) solid var(--brand-color-border)',
             }}
         >
-            <Text size="sm" fw={600} style={{ flexShrink: 0 }}>{'FineListener'}</Text>
+            <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+                <img src={appIcon} width={22} height={22} alt="" draggable={false} />
+                <Text size="sm" fw={600}>{'FineListener'}</Text>
+            </Group>
             {session || isRecording ? (
                 <>
                     <Divider orientation="vertical" my={16} />
