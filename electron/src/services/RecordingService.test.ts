@@ -100,7 +100,11 @@ describe('RecordingService', () => {
         await vi.waitFor(() => expect(adapter.options).not.toBeNull());
 
         const stopPromise = service.stopRecording();
+        const shutdown = service.stopIfActive();
         start.resolve();
+        await expect(shutdown).resolves.toEqual(expect.objectContaining({ sessionId: session.id }));
+        expect(adapter.stopRecording).toHaveBeenCalledOnce();
+        expect(archive.finalize).toHaveBeenCalledOnce();
 
         await expect(stopPromise).resolves.toEqual(expect.objectContaining({ sessionId: session.id }));
         await expect(startPromise).resolves.toEqual({
@@ -108,6 +112,33 @@ describe('RecordingService', () => {
             startedAt: 1,
         });
         expect(service.getState()).toBe('idle');
+    });
+
+    it('joins automatic finalization during shutdown and propagates an archive failure', async () => {
+        const service = createService();
+        expect(service.stopIfActive()).toBeNull();
+        await service.startRecording();
+        const pending = createDeferred<FinalizeRecordingResult>();
+        archive.finalize.mockReturnValueOnce(pending.promise);
+        adapter.events?.onFinished?.(adapter.stopResult);
+        const shutdown = service.stopIfActive();
+        await vi.waitFor(() => expect(archive.finalize).toHaveBeenCalledOnce());
+        pending.reject(new Error('Cannot save recording'));
+        await expect(shutdown).rejects.toThrow('Cannot save recording');
+        expect(adapter.stopRecording).not.toHaveBeenCalled();
+        expect(service.stopIfActive()).toBeNull();
+    });
+
+    it('does not report the previous session when shutdown overlaps a failed start', async () => {
+        const service = createService();
+        await service.startRecording();
+        await service.stopRecording();
+        archive.prepareCapture.mockRejectedValueOnce(new Error('Cannot start'));
+        const start = service.startRecording();
+        const shutdown = service.stopIfActive();
+        await expect(start).rejects.toThrow('Cannot start');
+        await expect(shutdown).rejects.toThrow('Cannot start');
+        expect(adapter.stopRecording).toHaveBeenCalledOnce();
     });
 
     it('releases archive ownership when adapter startup fails', async () => {

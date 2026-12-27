@@ -16,7 +16,11 @@ import type { PlaybackFiles } from '../services/PlaybackFiles';
 import { RecordingArchive } from '../services/RecordingArchive';
 import { getUiPreferenceValue } from './uiPreferencesController';
 
-export function registerIpcHandlers(getMainWindow: () => BrowserWindow | null, playbackFiles: PlaybackFiles): () => Promise<void> {
+export function registerIpcHandlers(
+    getMainWindow: () => BrowserWindow | null,
+    playbackFiles: PlaybackFiles,
+    isClosing: () => boolean,
+) {
     const sessionsService = new SessionsService(getUiPreferenceValue('recordingDerivedCacheBudgetBytes'), playbackFiles);
     const recordingArchive = new RecordingArchive({
         sessionsService,
@@ -34,17 +38,20 @@ export function registerIpcHandlers(getMainWindow: () => BrowserWindow | null, p
         () => shuttingDown || transcriptionService.isBusy || speakerBusy(), (signal) => summaryModel.requireInstalled(signal));
     speakerBusy = () => speakerWorkflow.isBusy;
     summaryBusy = () => summaryWorkflow.isBusy;
-    registerRecordingController(ipcMain, getMainWindow, recordingArchive);
+    const recording = registerRecordingController(ipcMain, getMainWindow, recordingArchive, () => shuttingDown || isClosing());
     registerSessionsController(ipcMain, getMainWindow, sessionsService);
     registerDebugController(ipcMain, getMainWindow);
     registerWhisperModelController(ipcMain, getMainWindow);
     registerUiPreferencesController(ipcMain, getMainWindow);
 
-    return async () => {
+    const stopBackgroundWork = async () => {
         shuttingDown = true;
         const stopped = await Promise.allSettled([speakerWorkflow.stopAndWait(), transcriptionService.stopAndWait(),
-            summaryWorkflow.stopAndWait(), summaryModel.stopAndWait(), sessionsService.stopWaveformsAndWait()]);
+            summaryWorkflow.stopAndWait(), summaryModel.stopAndWait(), sessionsService.stopWaveformsAndWait(),
+            recording.stopIfActive()]);
         const failures = stopped.filter((result) => result.status === 'rejected').map((result): unknown => result.reason);
         if (failures.length > 0) throw new AggregateError(failures, 'Failed to stop background processing');
     };
+
+    return { stopBackgroundWork, stopRecording: () => recording.stopIfActive() };
 }

@@ -8,6 +8,9 @@ const lifecycle = vi.hoisted(() => ({
     cleanup: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     stopSpeakers: vi.fn<() => Promise<boolean>>(),
     stopWaveforms: vi.fn<() => Promise<void>>(),
+    stopRecording: vi.fn<() => Promise<void> | null>(),
+    close: vi.fn(),
+    windowEvents: new Map<string, (...args: unknown[]) => unknown>(),
     readSession: vi.fn<() => Promise<{ audioOriginalPath: string }>>(),
     prepareAudio: vi.fn().mockResolvedValue('optimized.wav'),
     transcribe: vi.fn().mockResolvedValue({ text: '', segments: [] }),
@@ -24,7 +27,9 @@ vi.mock('electron', () => ({
     },
     BrowserWindow: class {
         loadURL = () => Promise.resolve();
-        on = vi.fn();
+        on = (name: string, listener: (...args: unknown[]) => unknown) => lifecycle.windowEvents.set(name, listener);
+        close = lifecycle.close;
+        static getAllWindows = () => [];
         isDestroyed = () => false;
         webContents = { isDestroyed: () => false, send: vi.fn() };
     },
@@ -53,12 +58,14 @@ vi.mock('../services/SessionSpeakerWorkflow', () => ({ SessionSpeakerWorkflow: c
 } }));
 vi.mock('./debugController', () => ({ registerDebugController: vi.fn() }));
 vi.mock('./fileController', () => ({ registerFileController: vi.fn() }));
-vi.mock('./recordingController', () => ({ registerRecordingController: vi.fn() }));
+vi.mock('./recordingController', () => ({ registerRecordingController: () => ({ stopIfActive: lifecycle.stopRecording }) }));
 vi.mock('./sessionsController', () => ({ registerSessionsController: vi.fn() }));
 vi.mock('./whisperModelController', () => ({ registerWhisperModelController: vi.fn() }));
 vi.mock('./uiPreferencesController', () => ({ registerUiPreferencesController: vi.fn(), getUiPreferenceValue: () => 1000 }));
 
 it('waits for speech preparation before cleanup and keeps repeated quits and late starts blocked', async () => {
+    const recording = Promise.withResolvers<void>();
+    lifecycle.stopRecording.mockReturnValue(recording.promise);
     const waveform = Promise.withResolvers<void>();
     lifecycle.stopWaveforms.mockReturnValue(waveform.promise);
     let finishSpeakers!: (stopped: boolean) => void;
@@ -103,6 +110,11 @@ it('waits for speech preparation before cleanup and keeps repeated quits and lat
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(lifecycle.quit).not.toHaveBeenCalled();
         waveform.resolve();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(lifecycle.stopRecording).toHaveBeenCalledOnce();
+        expect(lifecycle.quit).not.toHaveBeenCalled();
+        expect(lifecycle.cleanup).not.toHaveBeenCalled();
+        recording.resolve();
         await vi.waitFor(() => expect(lifecycle.quit).toHaveBeenCalledOnce());
         expect(lifecycle.cleanup).toHaveBeenCalledOnce();
         const final = { preventDefault: vi.fn() };
@@ -115,4 +127,33 @@ it('waits for speech preparation before cleanup and keeps repeated quits and lat
         logged.mockRestore();
         stopTranscription.mockRestore();
     }
+});
+
+it('waits on workspace close, keeps a failed stop retryable and allows idle close after reopening', async () => {
+    vi.resetModules();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await import('../../main.js');
+    const close = lifecycle.windowEvents.get('close')!;
+    const event = { preventDefault: vi.fn() };
+    const pending = Promise.withResolvers<void>();
+    lifecycle.stopRecording.mockReset().mockReturnValueOnce(pending.promise);
+    close(event);
+    close(event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    expect(lifecycle.stopRecording).toHaveBeenCalledOnce();
+    expect(lifecycle.close).not.toHaveBeenCalled();
+
+    pending.reject(new Error('Unable to stop'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(lifecycle.close).not.toHaveBeenCalled();
+    lifecycle.stopRecording.mockResolvedValueOnce(undefined);
+    close(event);
+    await vi.waitFor(() => expect(lifecycle.close).toHaveBeenCalledOnce());
+    lifecycle.windowEvents.get('closed')!();
+    lifecycle.events.get('activate')!();
+    expect(lifecycle.windowEvents.get('close')).not.toBe(close);
+    lifecycle.stopRecording.mockReturnValueOnce(null);
+    const idle = { preventDefault: vi.fn() };
+    lifecycle.windowEvents.get('close')!(idle);
+    expect(idle.preventDefault).not.toHaveBeenCalled();
 });
