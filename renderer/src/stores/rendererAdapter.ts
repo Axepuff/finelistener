@@ -5,6 +5,7 @@ import type {
     RecordingState,
 } from 'electron/src/services/RecordingService';
 import type { FinalizeRecordingResult, RecoverableRecording, StartRecordingResult } from 'electron/src/types/recordingArchive';
+import { playbackUrl } from '../../../electron/src/types/playback';
 import type { ObsidianApi } from 'electron/src/types/obsidian';
 import type { RecordingDevice } from 'electron/src/services/capture/CaptureAdapter';
 import type { ScreenRecordingPermissionStatus } from 'electron/src/services/capture/ScreenCaptureKitAdapter';
@@ -24,7 +25,7 @@ export interface RendererAdapter {
     onSummaryModelChanged: (cb: (status: SummaryModelStatus) => void) => () => void;
     listSessions: () => Promise<SessionListItem[]>;
     getSession: (sessionId: string) => Promise<SessionDetails>;
-    getPlaybackUrl: (path: string) => string;
+    getPlaybackUrl: (session: Pick<SessionDetails, 'id' | 'audioWavPath' | 'audioOptimizedWavPath'>, mode: SessionAudioMode) => string;
     getWaveformPeaks: (sessionId: string, mode: SessionAudioMode) => Promise<SessionWaveformPeaks>;
     setActiveSession: (sessionId: string | null) => Promise<boolean>;
     deleteSession: (sessionId: string) => Promise<boolean>;
@@ -96,10 +97,7 @@ export const createPreloadAdapter = (api?: Window['api']): RendererAdapter | nul
         onSummaryModelChanged: (cb) => api.onSummaryModelChanged(cb),
         listSessions: () => api.sessions.list(),
         getSession: (sessionId) => api.sessions.get(sessionId),
-        getPlaybackUrl: (path) => {
-            const segments = path.replace(/\\/g, '/').split('/');
-            return `local-file://playback/${segments.map(encodeURIComponent).join('/')}`;
-        },
+        getPlaybackUrl: (session, mode) => playbackUrl(session.id, mode),
         getWaveformPeaks: (sessionId, mode) => api.sessions.getWaveformPeaks(sessionId, mode),
         setActiveSession: (sessionId) => api.sessions.setActive(sessionId),
         deleteSession: (sessionId) => api.sessions.delete(sessionId),
