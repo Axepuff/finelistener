@@ -1,11 +1,31 @@
-# finelistener
-App that converts audio to txt
+# FineListener
+
+FineListener turns recordings and imported audio into searchable transcripts on your computer. Play back a passage, review speaker labels, generate a summary or export your notes as TXT or Markdown for Obsidian.
 
 ## Download
 
-Download FineListener for Windows x64 (CPU or GPU) or macOS Apple Silicon from [GitHub Releases](https://github.com/Axepuff/finelistener/releases). See the [installation guide](INSTALL.md) for choosing a build, first-launch permissions, signature warnings and checksums.
+**1.6.0-beta.1 is a prerelease.** Download the [beta](https://github.com/Axepuff/finelistener/releases/tag/v1.6.0-beta.1) for Windows x64 (choose CPU if unsure, or GPU for compatible hardware) or macOS 15+ on Apple Silicon. See the [installation guide](INSTALL.md) for checksums, signature warnings and permissions. Install updates manually.
+
+## Your first transcript
+
+1. Drop an audio file into the empty workspace or record a short sample. Allow access to the microphone or system audio for the sources you choose.
+2. Select **Transcribe** in the right panel. The bundled Whisper model and speaker analysis work offline. For microphone-only recordings, FineListener uses a single speaker label.
+3. Check names and important details against the audio. Save a TXT copy or export a Markdown note to your Obsidian vault.
+4. For an optional summary, open **Summary**, select **Download model** (about 2.50 GB), then **Generate summary**. Check the result against the transcript before sharing it.
+
+## Data, downloads and backups
+
+FineListener processes speech and summaries locally. Extra Whisper models and the summary model download from Hugging Face. Builds missing the bundled speaker archive can fetch it from GitHub Releases. After installation, downloaded models can be reused offline.
+
+To find your data, right-click a session and choose **Reveal session folder**. Each folder under `sessions` contains the session's own audio and saved results. Importing makes a copy of the source file. **Delete session** permanently removes the session copy and its results. The original import and notes exported outside the session folder remain separate.
+
+Before upgrading, finish recording and quit FineListener. Copy the entire `sessions` folder and its sibling `recordings` folder, if present, to a private backup location. The latter can contain recordings awaiting recovery. Back up exported notes separately. Check the sync settings of your destination folder or vault before exporting sensitive material.
+
+To [report a problem](https://github.com/Axepuff/finelistener/issues), include the version, OS, build, steps to reproduce and what you expected to happen. Issues are public. Remove personal details from logs and screenshots and keep private recordings and transcripts out of reports.
 
 ## Publishing a release
+
+Use the [release checklist](RELEASE_CHECKLIST.md) to record results for each build and obtain manual approval before publishing.
 
 Update the version in `package.json` and `package-lock.json`, and prepare `RELEASE_NOTES.md` and `INSTALL.md` for that version. Push the matching `v<version>` tag from the checked release commit. The Release workflow checks the tag, runs typecheck, lint and tests, builds all three variants, verifies speaker components and stages distinct installer/ZIP names plus `SHA256SUMS.txt`. Updater-only Squirrel files are not published.
 
