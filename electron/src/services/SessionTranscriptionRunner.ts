@@ -44,6 +44,7 @@ export async function transcribeSessionSources(
         return repository.getSession(sessionId);
     }
     const previousRun = session.transcript?.sourceRun;
+    const protectReplacement = process.platform === 'win32' && session.transcript && !opts.retryFailed;
     if (opts.retryFailed && !previousRun) throw new Error('No incomplete transcription to retry');
     const {
         runId: _runId,
@@ -71,7 +72,8 @@ export async function transcribeSessionSources(
     const save = async () => {
         run.status = run.sources.every((source) => source.status === 'completed') ? 'completed' : 'incomplete';
         const hasCompleted = run.sources.some((source) => source.status === 'completed');
-        // Keep the previous recognition until the replacement has a completed source.
+        // A partial replacement would invalidate the previous recognition and speaker edits.
+        if (protectReplacement && run.status !== 'completed') return;
         if (!hasCompleted && session.transcript) return;
         const snapshot = JSON.stringify(run.sources.filter((source) => source.status === 'completed'));
         if (snapshot !== recognizedSnapshot) {
@@ -130,6 +132,9 @@ export async function transcribeSessionSources(
     signal.throwIfAborted();
     if (session.transcript && !run.sources.some((source) => source.status === 'completed')) {
         throw new Error('Transcription failed for all recording sources. The previous transcript was kept.');
+    }
+    if (protectReplacement && run.status !== 'completed') {
+        throw new Error('Transcription was incomplete. The previous transcript was kept.');
     }
     return repository.getSession(sessionId);
 }

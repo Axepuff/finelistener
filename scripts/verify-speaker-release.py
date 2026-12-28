@@ -66,8 +66,8 @@ def main():
     args = parser.parse_args()
     if args.all:
         manifests = list(args.all.rglob('*-component.json'))
-        if len(manifests) != 3 or {json.loads(f.read_text())['variant'] for f in manifests} != {'win-x64-cpu', 'win-x64-gpu', 'mac-arm64'}:
-            raise ValueError('All three release variants are required')
+        if len(manifests) != 2 or {json.loads(f.read_text())['variant'] for f in manifests} != {'win-x64-gpu', 'mac-arm64'}:
+            raise ValueError('Both release variants are required')
         for file in manifests:
             verify(file, file.parent, args.release_tag)
     else:

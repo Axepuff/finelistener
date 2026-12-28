@@ -5,6 +5,9 @@ import type { SessionSpeakerInterval } from '../types/sessions';
 import type { SpeakerCompute, SpeakerGpuBackend } from '../types/transcription';
 import type { SpeakerAnalysisProgress } from './SpeakerDiarizationService';
 import { runSpeakerProcess, SpeakerAnalysisError } from './speakerProcess';
+import { cpuEnvironment, isAcceleratorFailure } from './nativeProcess';
+import { deviceCheckWav } from './deviceCheckWav';
+import { failWindowsDevice, selectWindowsDevice, type WindowsDevice } from './windowsDevices';
 
 export const NEMOTRON_COMPONENT = {
     version: 'nemotron-3-nemo030-q8-r3',
@@ -27,7 +30,7 @@ export type NemotronVariant = keyof typeof NEMOTRON_RUNTIMES;
 export interface NemotronAnalysisResult {
     engine: 'nemotron-3';
     backend: 'cpu' | SpeakerGpuBackend;
-    device: 'cpu' | 'vulkan:0' | 'metal';
+    device: 'cpu' | `vulkan:${number}` | 'metal';
     preset: 'v3-offline';
     intervals: SessionSpeakerInterval[];
     modelRevision: string;
@@ -51,30 +54,34 @@ const environment = (root: string): NodeJS.ProcessEnv => {
     };
 };
 
-export const inspectNemotron = async (root: string, variant: NemotronVariant, signal?: AbortSignal): Promise<{ gpuAvailable: boolean }> => {
+const readCapabilities = async (root: string, variant: NemotronVariant, signal: AbortSignal, cpuOnly = false) => {
     const runtime = NEMOTRON_RUNTIMES[variant];
     // Initial Metal probes compile embedded shaders; bound detection independently of inference.
     const timeout = AbortSignal.timeout(variant === 'mac-arm64' ? 180_000 : 10_000);
-    const probeSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const probeSignal = AbortSignal.any([signal, timeout]);
     try {
         // Doctor exits 1 when an accelerator is missing, even though CPU inference is available.
         const output = await runSpeakerProcess(path.join(root, runtime.executable),
-            ['--json', 'doctor'], probeSignal, root, environment(root), 100_000, true, [0, 1]);
+            ['--json', 'doctor'], probeSignal, root, cpuOnly ? cpuEnvironment(environment(root)) : environment(root), 100_000, true, [0, 1]);
         const status = JSON.parse(output.stdout) as {
             version?: string; features?: { backend_vulkan?: boolean; backend_cuda?: boolean; backend_metal?: boolean };
             devices?: Array<{ name?: string; type?: string }>; driver_runtime_compatible?: boolean;
         };
-        const gpu = status.devices?.find((device) => device.type === 'gpu' || device.type === 'integrated-gpu');
         if (status.version !== '0.3.0' || status.features?.backend_cuda
             || Boolean(status.features?.backend_vulkan) !== (runtime.gpuBackend === 'vulkan')
             || Boolean(status.features?.backend_metal) !== (runtime.gpuBackend === 'metal')
             || !status.devices?.some((device) => device.type === 'cpu')) {
             throw new Error('The native runtime does not match the pinned capabilities');
         }
-        return { gpuAvailable: Boolean(runtime.gpuBackend && status.driver_runtime_compatible && gpu
-            && (runtime.gpuBackend !== 'vulkan' || gpu.name === 'Vulkan0')) };
+        const candidates = runtime.gpuBackend && status.driver_runtime_compatible ? status.devices.filter(
+            (device) => runtime.gpuBackend !== 'vulkan' || /^Vulkan\d+$/u.test(device.name ?? '')) : [];
+        const discrete = candidates.filter((device) => device.type === 'gpu');
+        const gpu = discrete[0] ?? candidates.find((device) => device.type === 'integrated-gpu');
+        const device = runtime.gpuBackend === 'vulkan' && gpu?.name ? `vulkan:${Number(gpu.name.slice(6))}` as const : 'metal';
+        return { gpuAvailable: Boolean(gpu), device: gpu ? device : undefined,
+            devices: discrete.map((item) => item.name as WindowsDevice) } as const;
     } catch (error) {
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         throw new SpeakerAnalysisError('SPEAKER_ASSETS_UNAVAILABLE', { cause: error });
     }
 };
@@ -123,30 +130,70 @@ const parseIntervals = (json: string, duration: number): SessionSpeakerInterval[
     });
 };
 
+type Device = NemotronAnalysisResult['device'];
+
+const diarize = async (root: string, variant: NemotronVariant, device: Device, wavPath: string, duration: number,
+    work: string, signal: AbortSignal) => {
+    const outputPath = path.join(work, 'result.json');
+    const env = environment(root);
+    await runSpeakerProcess(path.join(root, NEMOTRON_RUNTIMES[variant].executable), [
+        'diarize', wavPath, '--model', path.join(root, NEMOTRON_COMPONENT.model),
+        '--device', device, '--preset', 'v3-offline', '--concurrency', '1',
+        '--format', 'json', '--output', outputPath,
+    ], signal, work, device === 'cpu' ? cpuEnvironment(env) : env, 100_000, true);
+    if ((await fs.stat(outputPath)).size > 16_000_000) throw new Error('Nemotron output exceeded the limit');
+    return parseIntervals(await fs.readFile(outputPath, 'utf8'), duration);
+};
+
+const nativeDevice = (device: WindowsDevice): Device => {
+    if (device === 'cuda') throw new Error('Nemotron does not support CUDA');
+    return device === 'cpu' ? device : `vulkan:${Number(device.slice(6))}`;
+};
+
+export const inspectNemotron = async (root: string, variant: NemotronVariant, signal = new AbortController().signal):
+    Promise<{ gpuAvailable?: boolean; device?: Device; selected?: WindowsDevice }> => {
+    if (variant !== 'win-x64-gpu') return readCapabilities(root, variant, signal);
+    let gpuAvailable: boolean | undefined;
+    const selected = await selectWindowsDevice({
+        engine: 'nemotron',
+        binary: path.join(root, NEMOTRON_RUNTIMES[variant].executable),
+        devices: async (check) => {
+            const info = await readCapabilities(root, variant, check);
+            gpuAvailable = info.gpuAvailable;
+            return info.devices;
+        },
+        probe: async (candidate, check) => {
+            const work = await fs.mkdtemp(path.join(os.tmpdir(), 'finelistener-speaker-check-'));
+            try {
+                const wav = path.join(work, 'tone.wav');
+                await fs.writeFile(wav, deviceCheckWav(3), { signal: check });
+                await diarize(root, variant, nativeDevice(candidate), wav, 3, work, check);
+            } finally { await fs.rm(work, { recursive: true, force: true }); }
+        },
+    }, signal);
+    // A cached CPU choice says nothing about availability of a manually selected integrated GPU.
+    return { selected, device: nativeDevice(selected), gpuAvailable: selected === 'cpu' ? gpuAvailable : true };
+};
+
 export const analyzeNemotron = async (root: string, variant: NemotronVariant, compute: SpeakerCompute, wavPath: string, signal: AbortSignal,
     onProgress?: (progress: SpeakerAnalysisProgress) => void): Promise<NemotronAnalysisResult> => {
     const work = await fs.mkdtemp(path.join(os.tmpdir(), 'finelistener-nemotron-'));
     const runtime = NEMOTRON_RUNTIMES[variant];
     let backend: NemotronAnalysisResult['backend'] = 'cpu';
+    let selected: WindowsDevice | undefined;
     try {
-        const { gpuAvailable } = await inspectNemotron(root, variant, signal);
-        if (compute === 'gpu' && !gpuAvailable) throw new SpeakerAnalysisError('SPEAKER_GPU_UNAVAILABLE');
-        if (compute !== 'cpu' && gpuAvailable && runtime.gpuBackend) backend = runtime.gpuBackend;
-        const device = backend === 'vulkan' ? 'vulkan:0' : backend;
+        const info = compute === 'auto' ? await inspectNemotron(root, variant, signal) :
+            await readCapabilities(root, variant, signal, compute === 'cpu');
+        if (compute === 'gpu' && !info.gpuAvailable) throw new SpeakerAnalysisError('SPEAKER_GPU_UNAVAILABLE');
+        const device = compute === 'cpu' ? 'cpu' : info.device ?? 'cpu';
         const duration = await preparedDuration(wavPath);
-        const outputPath = path.join(work, 'result.json');
+        backend = device === 'cpu' ? 'cpu' : runtime.gpuBackend ?? 'cpu';
         onProgress?.({ phase: 'analyzing' });
         let intervals: SessionSpeakerInterval[] = [];
         if (duration > 0) {
             const started = performance.now();
-            // Auto selects once, before inference. A failed GPU run never silently retries on CPU.
-            await runSpeakerProcess(path.join(root, runtime.executable), [
-                'diarize', wavPath, '--model', path.join(root, NEMOTRON_COMPONENT.model),
-                '--device', device, '--preset', 'v3-offline', '--concurrency', '1',
-                '--format', 'json', '--output', outputPath,
-            ], signal, work, environment(root), 100_000, true);
-            if ((await fs.stat(outputPath)).size > 16_000_000) throw new Error('Nemotron output exceeded the limit');
-            intervals = parseIntervals(await fs.readFile(outputPath, 'utf8'), duration);
+            if ('selected' in info) selected = info.selected;
+            intervals = await diarize(root, variant, device, wavPath, duration, work, signal);
             console.info('Nemotron analysis completed', { backend, seconds: (performance.now() - started) / 1000,
                 duration, intervals: intervals.length });
         }
@@ -158,6 +205,14 @@ export const analyzeNemotron = async (root: string, variant: NemotronVariant, co
     } catch (error) {
         signal.throwIfAborted();
         if (error instanceof SpeakerAnalysisError) throw error;
+        if (selected && selected !== 'cpu' && isAcceleratorFailure(error)) {
+            await failWindowsDevice('nemotron', selected, error);
+            // Validate the fallback for an explicit retry. Never repeat the user's analysis here.
+            await inspectNemotron(root, variant, signal).catch((failure: unknown) => {
+                signal.throwIfAborted();
+                console.warn('Nemotron fallback unavailable', failure);
+            });
+        }
         throw new SpeakerAnalysisError(backend === 'cpu' ? 'SPEAKER_ANALYSIS_FAILED' : 'SPEAKER_GPU_FAILED', { cause: error });
     } finally { await fs.rm(work, { recursive: true, force: true }); }
 };

@@ -50,6 +50,7 @@ vi.mock('../services/SessionsService', () => ({ SessionsService: class {
 vi.mock('../services/RecordingArchive', () => ({ RecordingArchive: class {} }));
 vi.mock('../services/whisperServer/Whisper', () => ({ Whisper: class {
     startServer = () => Promise.resolve();
+    shutdown = () => Promise.resolve();
     stop = () => false;
     transcribeResult = lifecycle.transcribe;
 } }));

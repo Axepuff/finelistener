@@ -4,6 +4,16 @@ import path from 'path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { analyzeNemotron } from './NemotronDiarizer';
 import { runSpeakerProcess } from './speakerProcess';
+import { failWindowsDevice, selectWindowsDevice, type WindowsDeviceSpec } from './windowsDevices';
+
+vi.mock('./windowsDevices', () => ({
+    failWindowsDevice: vi.fn(),
+    selectWindowsDevice: vi.fn(async (spec: WindowsDeviceSpec, signal: AbortSignal) => {
+        const device = (await spec.devices(signal))[0] ?? 'cpu';
+        await spec.probe(device, signal);
+        return device;
+    }),
+}));
 
 vi.mock('./speakerProcess', async (original) => ({
     ...await original<typeof import('./speakerProcess')>(), runSpeakerProcess: vi.fn(),
@@ -16,6 +26,7 @@ const doctor = { version: '0.3.0', features: { backend_vulkan: true, backend_cud
     driver_runtime_compatible: true, devices: [{ name: 'CPU', type: 'cpu' }, { name: 'Vulkan0', type: 'gpu' }] };
 
 beforeEach(async () => {
+    vi.clearAllMocks();
     directory = await fs.mkdtemp(path.join(tmpdir(), 'nemotron protocol '));
     wav = path.join(directory, 'audio.wav');
     const audio = Buffer.alloc(44 + 32000);
@@ -183,8 +194,56 @@ it.each([
     expect(result).toMatchObject({ backend, device, intervals: [
         { startSec: 0, endSec: 0.8, speakerId: '7' }, { startSec: 0.2, endSec: 1, speakerId: 'voice-x' },
     ] });
-    const [binary, args] = vi.mocked(runSpeakerProcess).mock.calls[1];
+    const [binary, args] = vi.mocked(runSpeakerProcess).mock.calls.at(-1)!;
     expect(binary).toBe(path.join(directory, variant === 'mac-arm64' ? 'bin/nemo-speech' : 'bin/nemo-speech.exe'));
     expect(args[args.indexOf('--device') + 1]).toBe(device);
-    expect(runSpeakerProcess).toHaveBeenCalledTimes(2);
+    expect(runSpeakerProcess).toHaveBeenCalledTimes(variant === 'win-x64-gpu' && compute === 'auto' ? 3 : 2);
+});
+
+it.each([
+    ['auto', false, 'cpu'],
+    ['auto', true, 'vulkan:1'],
+    ['gpu', false, 'vulkan:0'],
+    ['cpu', true, 'cpu'],
+] as const)('handles integrated Vulkan in %s mode with discrete GPU %s', async (compute, discrete, expected) => {
+    const devices = [{ name: 'CPU', type: 'cpu' }, { name: 'Vulkan0', type: 'integrated-gpu' }];
+    if (discrete) devices.push({ name: 'Vulkan1', type: 'gpu' });
+    vi.mocked(runSpeakerProcess).mockResolvedValueOnce({ stdout: JSON.stringify({ ...doctor, devices }), stderr: '' });
+    const result = await analyzeNemotron(directory, 'win-x64-gpu', compute, wav, new AbortController().signal);
+    expect(result.device).toBe(expected);
+    const args = vi.mocked(runSpeakerProcess).mock.calls.at(-1)![1];
+    expect(args[args.indexOf('--device') + 1]).toBe(expected);
+    expect(selectWindowsDevice).toHaveBeenCalledTimes(compute === 'auto' ? 1 : 0);
+});
+
+it.each([
+    Object.assign(new Error('Native fault'), { exitCode: 0xc0000005 }),
+    Object.assign(new Error('no matching GPU device found'), { exitCode: 1 }),
+])('checks a fallback after %s but leaves retry of the recording to the user', async (failure) => {
+    const run = vi.mocked(runSpeakerProcess);
+    const native = run.getMockImplementation()!;
+    run.mockImplementation(async (...args) => {
+        if (args[1].includes(wav)) {
+            vi.mocked(selectWindowsDevice).mockImplementationOnce(async (spec, signal) => {
+                await spec.probe('cpu', signal);
+                return 'cpu';
+            });
+            throw failure;
+        }
+        return native(...args);
+    });
+    await expect(analyzeNemotron(directory, 'win-x64-gpu', 'auto', wav, new AbortController().signal))
+        .rejects.toMatchObject({ code: 'SPEAKER_GPU_FAILED' });
+    expect(failWindowsDevice).toHaveBeenCalledWith('nemotron', 'Vulkan0', failure);
+    expect(run.mock.calls.filter(([, args]) => args.includes(wav))).toHaveLength(1);
+    const probes = run.mock.calls.filter(([, args]) => args[0] === 'diarize' && !args.includes(wav));
+    expect(probes.map(([, args]) => args[args.indexOf('--device') + 1])).toEqual(['vulkan:0', 'cpu']);
+    for (const [, args] of probes) await expect(fs.access(args[1])).rejects.toThrow();
+});
+
+it('does not blame the accelerator for an invalid prepared file', async () => {
+    await fs.writeFile(wav, 'not a WAV');
+    await expect(analyzeNemotron(directory, 'win-x64-gpu', 'auto', wav, new AbortController().signal))
+        .rejects.toMatchObject({ code: 'SPEAKER_ANALYSIS_FAILED' });
+    expect(failWindowsDevice).not.toHaveBeenCalled();
 });

@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
@@ -41,7 +42,9 @@ def main():
     parser.add_argument('runtime', type=Path)
     parser.add_argument('model', type=Path)
     parser.add_argument('--require-no-nvidia-driver', action='store_true')
-    parser.add_argument('--auto-device', action='store_true', help='Use the same device selection as the GPU app')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--auto-device', action='store_true', help='Let the native server choose its default GPU')
+    selection.add_argument('--require-backend', choices=['cuda', 'vulkan'], help='Fail if inference uses another backend')
     args = parser.parse_args()
     if sys.platform != 'win32':
         raise ValueError('Run this Windows runtime check on Windows')
@@ -60,7 +63,9 @@ def main():
         log_path = Path(temporary) / 'server.log'
         command = [str(runtime / 'whisper-server.exe'), '--model', str(model),
                    '--host', '127.0.0.1', '--port', str(port), '--threads', '2']
-        if not args.auto_device:
+        if args.require_backend == 'vulkan':
+            env['CUDA_VISIBLE_DEVICES'] = '-1'
+        if not args.auto_device and not args.require_backend:
             command.append('--no-gpu')
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with log_path.open('wb') as log:
@@ -82,8 +87,14 @@ def main():
                 else:
                     raise TimeoutError('Whisper did not become ready within 60 seconds')
                 check_inference(opener, port)
+                log.flush()
+                output = log_path.read_text(encoding='utf-8', errors='replace')
+                match = re.search(r'whisper_backend_init_gpu: using (\S+) backend', output)
+                backend = match[1] if match else 'CPU'
+                if args.require_backend and not backend.lower().startswith(args.require_backend):
+                    raise ValueError(f'Expected {args.require_backend} inference, got {backend}')
                 print(json.dumps({'systemPathOnly': True, 'inferenceRequests': 2,
-                                  'autoDevice': args.auto_device, 'nvidiaDriverPresent': nvidia_driver_present}))
+                                  'backend': backend, 'nvidiaDriverPresent': nvidia_driver_present}))
             except Exception:
                 log.flush()
                 print(log_path.read_text(encoding='utf-8', errors='replace')[-8000:], file=sys.stderr)

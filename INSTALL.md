@@ -6,13 +6,12 @@ Download builds only from [FineListener Releases](https://github.com/Axepuff/fin
 
 | Computer | Recommended download |
 | --- | --- |
-| Windows x64, no compatible GPU or unsure | `FineListener-1.6.0-rc.1-win-x64-cpu-setup.exe` |
-| Windows x64 with a compatible GPU and current graphics drivers | `FineListener-1.6.0-rc.1-win-x64-gpu-setup.exe` |
+| Windows x64 | `FineListener-1.6.0-rc.1-win-x64-setup.exe` |
 | Mac with Apple Silicon (M1 or later) | `FineListener-1.6.0-rc.1-mac-arm64.dmg` |
 
-Windows requires Windows 10 version 1903 or later. The Mac build targets macOS 15 or later on Apple Silicon; no Intel Mac, Windows ARM or Linux build is provided. ZIP archives are also available for manual extraction.
+Windows requires Windows 10 version 1903 or later. The Mac build targets macOS 15 or later on Apple Silicon; no Intel Mac, Windows ARM or Linux build is provided. A Mac ZIP archive is also available for manual extraction.
 
-Both Windows builds can analyze speakers on CPU. The GPU build additionally supports Vulkan speaker analysis and CUDA/Vulkan transcription. The Mac build supports Metal and CPU. You do not need Node.js, Python, a CUDA Toolkit or a Hugging Face account to use the app.
+The Windows installer includes CPU, CUDA and Vulkan support. Installation, transcription with the included model and speaker analysis work offline. The Mac build supports Metal and CPU. You do not need Node.js, Python, a CUDA Toolkit or a Hugging Face account to use the app.
 
 ## Windows
 
@@ -20,7 +19,9 @@ Both Windows builds can analyze speakers on CPU. The GPU build additionally supp
 2. This release candidate is not signed with a trusted publisher certificate. If SmartScreen shows **Windows protected your PC**, verify that the file came from the official release, then choose **More info → Run anyway** if available. Organization policies or Smart App Control may prevent an override; do not disable system-wide protection to install the beta.
 3. Allow microphone access when prompted if you want to record a microphone.
 
-For a ZIP build, extract the entire archive before running `Finelistener.exe`. Keep the files together.
+On first use, FineListener checks acceleration locally with synthetic data. Transcription tries CUDA on discrete NVIDIA cards, then Vulkan on compatible discrete cards, then CPU. Speaker analysis in Auto and optional summaries try Vulkan before CPU. Computers with only integrated graphics use CPU. After a hardware or driver change, use the same installation.
+
+Before upgrading, quit the previous version and back up your sessions and recordings. Use the same Windows account. Setup reuses the previous Inno GPU installation directory. Older Squirrel installations remain separate. Launch the new **FineListener** shortcut and check your sessions and settings before removing an older installation.
 
 ## macOS
 
@@ -59,7 +60,7 @@ Compare the result with the matching filename in `SHA256SUMS.txt` from the relea
 Windows PowerShell:
 
 ```powershell
-Get-FileHash .\FineListener-1.6.0-rc.1-win-x64-cpu-setup.exe -Algorithm SHA256
+Get-FileHash .\FineListener-1.6.0-rc.1-win-x64-setup.exe -Algorithm SHA256
 ```
 
 macOS Terminal:
@@ -72,4 +73,4 @@ shasum -a 256 ~/Downloads/FineListener-1.6.0-rc.1-mac-arm64.dmg
 
 This release candidate does not install updates automatically. Download and install a newer release when available. Keep a backup of important recordings before testing prereleases.
 
-Report problems in [GitHub Issues](https://github.com/Axepuff/finelistener/issues), including the app version, operating system, CPU/GPU build and steps to reproduce. Do not attach private recordings or transcripts unless you intend to share them publicly.
+Report problems in [GitHub Issues](https://github.com/Axepuff/finelistener/issues), including the app version, operating system, graphics hardware and steps to reproduce. Do not attach private recordings or transcripts unless you intend to share them publicly.
