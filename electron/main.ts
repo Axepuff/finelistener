@@ -39,6 +39,7 @@ function createMainWindow(): void {
     const winHeight = Math.floor(height * 0.9);
 
     mainWindow = new BrowserWindow({
+        icon: path.join(__dirname, IS_DEV ? '../../renderer/public/icon.png' : '../renderer/icon.png'),
         width: Math.max(winWidth, MIN_WINDOW_WIDTH),
         height: Math.max(winHeight, MIN_WINDOW_HEIGHT),
         // Narrower windows are not supported: the three workspace panels need 1000px in one row.
