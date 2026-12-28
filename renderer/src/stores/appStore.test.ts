@@ -504,6 +504,15 @@ describe('AppStore', () => {
         expect(store.operations.isBusy).toBe(false);
     });
 
+    it('waits for optimized audio instead of playing the original under the optimized URL', () => {
+        const getPlaybackUrl = vi.fn(() => 'unexpected');
+        const store = new AppStore(createFakeRendererAdapter({ getPlaybackUrl }).adapter);
+        store.workspace.replaceWorkspace(createSession({ audioMode: 'optimized', audioOptimizedWavPath: undefined }));
+
+        expect(store.getPlaybackSource()).toBeNull();
+        expect(getPlaybackUrl).not.toHaveBeenCalled();
+    });
+
     it('blocks duplicate filtering while the active session is being deleted', async () => {
         const deletion = createDeferred<boolean>();
         const setTranscriptDuplicateFilter = vi.fn(() => Promise.resolve(createSession({

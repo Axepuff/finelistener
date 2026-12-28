@@ -2,6 +2,7 @@ import { createReadStream, type ReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { playbackUrl } from '../types/playback';
 import { getFileByteRange } from '../utils/fileByteRange';
 
 interface PlaybackRead {
@@ -10,15 +11,46 @@ interface PlaybackRead {
     closed: Promise<void>;
 }
 
+interface PlaybackResource {
+    directory: string;
+    filePath: string;
+    resolve: (filePath: string) => Promise<string>;
+}
+
 const isInside = (directory: string, filePath: string): boolean => {
     const relative = path.relative(directory, filePath);
     return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 };
 
 export class PlaybackFiles {
+    private readonly resources = new Map<string, PlaybackResource>();
     private readonly reads = new Set<PlaybackRead>();
     private readonly unconfirmedClosures = new Set<string>();
     private readonly blockedDirectories = new Set<string>();
+
+    public authorize(directory: string, resolve: PlaybackResource['resolve'], original: string, optimized?: string): void {
+        const id = path.basename(directory);
+        this.resources.set(playbackUrl(id, 'original'), { directory, filePath: original, resolve });
+        const optimizedUrl = playbackUrl(id, 'optimized');
+        if (optimized) this.resources.set(optimizedUrl, { directory, filePath: optimized, resolve });
+        else this.resources.delete(optimizedUrl);
+    }
+
+    public async handle(request: Request): Promise<Response> {
+        if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
+        // Only URLs issued for opened sessions can resolve to files. Never interpret a request path as a native path.
+        const resource = this.resources.get(request.url);
+        if (!resource) return new Response(null, { status: 404 });
+        if (this.blockedDirectories.has(resource.directory)) return new Response(null, { status: 409 });
+        try {
+            const filePath = await resource.resolve(resource.filePath);
+            if (this.resources.get(request.url)?.filePath !== filePath) return new Response(null, { status: 404 });
+            return await this.serve(filePath, request);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Failed to serve session audio', error);
+            return new Response(null, { status: 404 });
+        }
+    }
 
     public async serve(filePath: string, request: Request): Promise<Response> {
         if (Array.from(this.blockedDirectories).some((directory) => isInside(directory, filePath))) {
@@ -87,6 +119,8 @@ export class PlaybackFiles {
                 throw new Error('Playback file could not be released.');
             }
             await action();
+            this.resources.delete(playbackUrl(path.basename(directory), 'original'));
+            this.resources.delete(playbackUrl(path.basename(directory), 'optimized'));
         } finally {
             this.blockedDirectories.delete(directory);
         }
