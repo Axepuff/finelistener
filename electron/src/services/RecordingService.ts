@@ -53,6 +53,7 @@ export class RecordingService {
         if (options.sources && typeof options.sources.system !== 'string' && typeof options.sources.microphone !== 'string') {
             throw new Error('Select at least one recording source.');
         }
+        this.store.set(this.atoms.lastResult, null);
         this.setState('starting'); this.store.set(this.atoms.stopRequested, false);
         this.store.set(this.atoms.lastError, null); this.store.set(this.atoms.startInFlight, true);
         const format = { ...this.defaultFormat };
@@ -61,7 +62,7 @@ export class RecordingService {
             const prepared = await this.archive.prepareCapture(options.sources, format);
             const session: ActiveRecording = { ...prepared, format };
             pendingSession = session;
-            this.store.set(this.atoms.session, session); this.store.set(this.atoms.lastResult, null);
+            this.store.set(this.atoms.session, session);
             await this.adapter.startRecording(
                 { outputPath: session.outputPath, format, deviceId: options.deviceId, sources: options.sources },
                 {
@@ -80,12 +81,18 @@ export class RecordingService {
         } finally { this.store.set(this.atoms.startInFlight, false); }
     }
 
+    public stopIfActive(): Promise<FinalizeRecordingResult> | null {
+        if (this.getState() === 'idle' && !this.store.get(this.atoms.startInFlight)) return null;
+        return this.stopRecording();
+    }
+
     public async stopRecording(): Promise<FinalizeRecordingResult> {
-        if (this.store.get(this.atoms.stopInFlight)) return this.waitForStopCompletion();
-        if (this.getState() === 'starting') {
+        if (this.store.get(this.atoms.startInFlight)) {
             this.store.set(this.atoms.stopRequested, true);
             await this.waitForAtom(this.atoms.startInFlight, (value) => !value);
         }
+        // Another stop request or the adapter may have begun finalization during startup.
+        if (this.store.get(this.atoms.stopInFlight)) return this.waitForStopCompletion();
         if (this.getState() === 'idle') return this.getCompletedResult();
         const session = this.store.get(this.atoms.session);
         if (!session) return this.getCompletedResult();

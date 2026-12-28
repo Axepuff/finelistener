@@ -33,7 +33,8 @@ export function registerRecordingController(
     ipc: IpcMain,
     getMainWindow: () => BrowserWindow | null,
     archive = new RecordingArchive(),
-): void {
+    isClosing: () => boolean = () => false,
+): RecordingService {
     const adapter: CaptureAdapter = createRecordingAdapter();
     const serviceConfig = adapter instanceof MiniAudioAdapter ?
         { defaultFormat: MINIAUDIO_WAV_FORMAT, archive } :
@@ -95,10 +96,13 @@ export function registerRecordingController(
     });
 
     ipc.handle('recording:start', async (_event, options?: RecordingStartOptions): Promise<StartRecordingResult> => {
+        const window = getMainWindow();
+        if (isClosing()) throw new Error('Recording is unavailable.');
         if (adapter.isAvailable && !(await adapter.isAvailable())) {
             throw new Error(`${adapter.label} is not available.`);
         }
 
+        if (isClosing() || window !== getMainWindow()) throw new Error('Recording is unavailable.');
         try {
             return await service.startRecording(options ?? {});
         } catch (error) {
@@ -119,6 +123,7 @@ export function registerRecordingController(
         await archive.discard(recordingId);
         return true;
     });
+    return service;
 }
 
 function createRecordingAdapter(): CaptureAdapter {

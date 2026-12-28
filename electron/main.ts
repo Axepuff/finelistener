@@ -10,7 +10,8 @@ import { getFileByteRange } from './src/utils/fileByteRange';
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
 let canQuit = false;
-let stopBackgroundWork: (() => Promise<void>) | null = null;
+let workspaceClosing = false;
+let lifecycle: ReturnType<typeof registerIpcHandlers> | null = null;
 
 const IS_DEV = !app.isPackaged;
 const RENDERER_DEV_URL = process.env.RENDERER_DEV_URL ?? 'http://127.0.0.1:5173';
@@ -85,7 +86,29 @@ function createMainWindow(): void {
         mainWindow.loadURL(RENDERER_DEV_URL).catch((err) => console.error('[loadURL]', err));
     }
 
+    const window = mainWindow;
+    window.on('close', (event) => {
+        if (canQuit) return;
+        if (workspaceClosing || isQuitting) {
+            event.preventDefault();
+            return;
+        }
+
+        workspaceClosing = true;
+        const pending = lifecycle?.stopRecording();
+        if (!pending) return;
+        event.preventDefault();
+        void pending.then(() => {
+            workspaceClosing = false;
+            if (!isQuitting && !window.isDestroyed()) window.close();
+        }).catch((error: unknown) => {
+            workspaceClosing = false;
+            console.error('Failed to finish recording before closing the workspace', error);
+        });
+    });
+
     mainWindow.on('closed', () => {
+        workspaceClosing = false;
         mainWindow = null;
     });
 }
@@ -115,7 +138,7 @@ app.whenReady()
         });
 
         const playbackFiles = new PlaybackFiles();
-        stopBackgroundWork = registerIpcHandlers(() => mainWindow, playbackFiles);
+        lifecycle = registerIpcHandlers(() => mainWindow, playbackFiles, () => workspaceClosing || !mainWindow);
 
         protocol.handle(LOCAL_FILE_PROTOCOL, async (request) => {
             const url = new URL(request.url);
@@ -175,7 +198,7 @@ app.on('before-quit', (event) => {
     if (isQuitting) return;
     isQuitting = true;
     // Workers may still be reading temporary audio; wait before deleting it or exiting.
-    void (stopBackgroundWork?.() ?? Promise.resolve())
+    void (lifecycle?.stopBackgroundWork() ?? Promise.resolve())
         .then(() => cleanupAudioTempDirs())
         .catch((error: unknown) => console.error('Failed to finish application shutdown', error))
         .finally(() => {
