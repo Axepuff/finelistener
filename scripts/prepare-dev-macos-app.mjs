@@ -82,7 +82,9 @@ const main = async () => {
     }
 
     const cwd = process.cwd();
-    const sourceElectronApp = path.resolve(cwd, 'node_modules', 'electron', 'dist', 'Electron.app');
+    // Electron now downloads its binary on first use, after npm ci.
+    const { default: executable } = await import('electron');
+    const sourceElectronApp = path.resolve(path.dirname(executable), '../..');
 
     if (!(await fileExists(sourceElectronApp))) {
         throw new Error(`Electron.app not found at ${sourceElectronApp}`);
@@ -101,8 +103,12 @@ const main = async () => {
 
     if (await fileExists(devAppPath)) {
         // Some copy methods break framework symlinks and make codesign impossible; self-heal.
-        if (!verifyCodesign(devAppPath)) {
-            console.warn('[prepare-dev-macos-app] Existing dev app failed codesign verify. Recreating...');
+        const bundleVersion = (bundle) => spawnSync('plutil', [
+            '-extract', 'CFBundleVersion', 'raw', '-o', '-', path.join(bundle, 'Contents', 'Info.plist'),
+        ], { encoding: 'utf8' }).stdout?.trim();
+        const version = bundleVersion(sourceElectronApp);
+        if (!version || version !== bundleVersion(devAppPath) || !verifyCodesign(devAppPath)) {
+            console.warn('[prepare-dev-macos-app] Existing dev app is outdated or invalid. Recreating...');
             await recreate();
         }
     } else {
