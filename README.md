@@ -25,6 +25,8 @@ To [report a problem](https://github.com/Axepuff/finelistener/issues), include t
 
 ## Publishing a release
 
+On Windows x64, run `npm ci` after switching to this release branch. The postinstall script uses Windows curl and tar to install [Gyan's FFmpeg 9.1 Essentials](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) in the existing `ffmpeg-static` package for development and packaging. It checks the archive SHA-256 before extraction. Other platforms use the binary supplied by `ffmpeg-static`.
+
 Use the [release checklist](RELEASE_CHECKLIST.md) to record results for each build and obtain manual approval before publishing.
 
 Update the version in `package.json` and `package-lock.json`, and prepare `RELEASE_NOTES.md` and `INSTALL.md` for that version. Push the matching `v<version>` tag from the checked release commit. The Release workflow checks the tag, runs typecheck, lint and tests, builds Windows x64 and macOS arm64, verifies speaker components and stages the Windows Setup, Mac DMG and Mac ZIP with `SHA256SUMS.txt`.

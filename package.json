@@ -4,6 +4,7 @@
   "description": "Electron app that converts audio to txt",
   "main": "dist/electron/main.js",
   "scripts": {
+    "postinstall": "node scripts/prepare-ffmpeg.mjs",
     "web": "vite --config vite.config.mts --open",
     "build:electron": "tsc -p tsconfig.main.json",
     "dev:electron": "node scripts/dev-electron.mjs",
