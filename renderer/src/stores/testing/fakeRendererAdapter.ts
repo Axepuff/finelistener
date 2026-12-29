@@ -71,7 +71,7 @@ export const createFakeRendererAdapter = (
         runtimePlatform: 'linux',
         listSessions: () => Promise.resolve([]),
         getSession: unavailable,
-        getPlaybackUrl: (path) => path,
+        getPlaybackUrl: (session, mode) => mode === 'optimized' ? session.audioOptimizedWavPath ?? '' : session.audioWavPath,
         getWaveformPeaks: unavailable,
         setActiveSession: () => Promise.resolve(true),
         deleteSession: () => Promise.resolve(true),

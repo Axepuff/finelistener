@@ -52,6 +52,19 @@ describe('RecordingArchive', () => {
         await expect(fs.access(path.join(environment.root, 'recordings', 'pending', prepared.recordingId))).rejects.toThrow();
     });
 
+    it('publishes the final recording after shutdown has disabled waveform jobs', async () => {
+        const archive = new RecordingArchive({ sessionsService: sessions });
+        const prepared = await archive.prepareCapture({ system: '', microphone: null }, DEFAULT_WAV_FORMAT);
+        await fs.writeFile(prepared.outputPath, wav());
+        await sessions.stopWaveformsAndWait();
+        await archive.registerCaptureResult(prepared.recordingId, { filePath: prepared.outputPath, format: DEFAULT_WAV_FORMAT });
+        const { sessionId } = await archive.finalize(prepared.recordingId);
+        await expect(sessions.getWaveformPeaks(sessionId, 'optimized')).rejects.toThrow('Waveform preparation has stopped');
+        const reopened = new SessionsService();
+        const session = await reopened.getSession(sessionId);
+        expect((await reopened.getWaveformPeaks(session.id, 'optimized')).duration).toBe(1);
+    });
+
     it('keeps a valid source when another source is invalid', async () => {
         const archive = new RecordingArchive({ sessionsService: sessions });
         const prepared = await archive.prepareCapture({ system: '', microphone: '' }, DEFAULT_WAV_FORMAT);

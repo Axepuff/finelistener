@@ -3,6 +3,8 @@ const { FuseV1Options, FuseVersion } = require('@electron/fuses');
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
+const appIcon = path.resolve(__dirname, 'assets/icon');
+const squirrelMaker = { name: '@electron-forge/maker-squirrel', config: { setupIcon: `${appIcon}.ico` } };
 
 // ---------------------------------------------------------------------------
 // Build variant configuration
@@ -62,7 +64,6 @@ const VARIANT_CONFIG = {
             /[\\/]node_modules[\\/]audiotee(?:[\\/]|$)/,
         ],
         makers: [
-            { name: '@electron-forge/maker-squirrel', config: {} },
             { name: '@electron-forge/maker-zip', platforms: ['win32'] },
         ],
     },
@@ -87,7 +88,7 @@ const VARIANT_CONFIG = {
             /[\\/]node_modules[\\/]audiotee(?:[\\/]|$)/,
         ],
         makers: [
-            { name: '@electron-forge/maker-squirrel', config: {} },
+            squirrelMaker,
             { name: '@electron-forge/maker-zip', platforms: ['win32'] },
         ],
     },
@@ -128,7 +129,7 @@ const packagerIgnore = variantCfg
 const makers = variantCfg
     ? variantCfg.makers
     : [
-        { name: '@electron-forge/maker-squirrel', config: {} },
+        squirrelMaker,
         { name: '@electron-forge/maker-zip', platforms: ['darwin', 'win32'] },
         { name: '@electron-forge/maker-deb', config: {} },
         { name: '@electron-forge/maker-rpm', config: {} },
@@ -243,6 +244,7 @@ const findAppBundles = (rootPath, depth = 4) => {
 
 module.exports = {
     packagerConfig: {
+        icon: appIcon,
         appBundleId: 'com.axepuff.finelistener',
         name: 'Finelistener',
         asar: {

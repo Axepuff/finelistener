@@ -24,14 +24,15 @@ def main():
     version = json.loads((ROOT / 'package.json').read_text())['version']
     prefix = f'https://github.com/Axepuff/finelistener/releases/download/v{version}/'
     assets = []
-    for variant in ['win-x64-cpu', 'win-x64-gpu', 'mac-arm64']:
-        application = args.artifacts / f'finelistener-{variant}'
-        installer = 'exe' if variant.startswith('win-') else 'dmg'
-        for extension in [installer, 'zip']:
+    for platform, extensions in [('win-x64', ['exe']), ('mac-arm64', ['dmg', 'zip'])]:
+        application = args.artifacts / f'finelistener-{platform}'
+        for extension in extensions:
             source = single_file(application, f'*.{extension}')
             suffix = '-setup' if extension == 'exe' else ''
-            assets.append((source, f'FineListener-{version}-{variant}{suffix}.{extension}'))
+            assets.append((source, f'FineListener-{version}-{platform}{suffix}.{extension}'))
 
+        # Keep the existing Vulkan/CPU component identifier for cached installations.
+        variant = 'win-x64-gpu' if platform == 'win-x64' else platform
         component = single_file(args.artifacts / f'nemotron-{variant}', '*-component.json')
         manifest = json.loads(component.read_text())
         archive_name = Path(urlparse(manifest['url']).path).name

@@ -1,21 +1,31 @@
 import { EventEmitter } from 'events';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { WindowsDeviceSpec } from '../windowsDevices';
 import { Whisper } from './Whisper';
 import { transcribeSessionSources } from '../SessionTranscriptionRunner';
 import type { SessionDetails, SessionTranscriptV1 } from '../../types/sessions';
 
 const mocks = vi.hoisted(() => ({
     spawn: vi.fn(),
+    checkDevice: vi.fn(),
+    devices: vi.fn(),
+    loadModel: vi.fn(),
+    fail: vi.fn(),
+    select: vi.fn(),
     inference: vi.fn(),
     prepareAudio: vi.fn<(audioPath: string, segment: unknown, options: unknown) => Promise<{ wavPath: string; cleanup: () => Promise<void> }>>(),
     readFile: vi.fn<() => Promise<Uint8Array>>(),
 }));
 
+vi.mock('../windowsDevices', () => ({ whisperDevices: mocks.devices, selectWindowsDevice: mocks.select, failWindowsDevice: mocks.fail }));
 vi.mock('child_process', () => ({ spawn: mocks.spawn }));
 vi.mock('fs/promises', () => ({ default: { readFile: mocks.readFile } }));
 vi.mock('../../utils/whisper', () => ({
-    resolveWhisperPaths: () => ({ serverBinPath: 'whisper', modelPath: 'model', vadModelPath: 'vad' }),
+    resolveWhisperPaths: (_model?: string, custom?: string) =>
+        ({ serverBinPath: 'whisper', modelPath: custom ?? 'bundled/model.bin', vadModelPath: 'vad' }),
     createWhisperEnv: () => ({}),
+    getBundledModelsDir: () => 'bundled',
+    getModelFileName: () => 'base.bin',
 }));
 vi.mock('../AudioPreprocessor', () => ({
     AudioPreprocessor: class {
@@ -27,13 +37,14 @@ vi.mock('../AudioPreprocessor', () => ({
 vi.mock('./WhisperServerApiClient', () => ({
     WhisperServerApiClient: class {
         inference = mocks.inference;
+        checkDevice = mocks.checkDevice;
     },
 }));
 vi.mock('./WhisperModelManager', () => ({
     WhisperModelManager: class {
         reset = vi.fn();
         onServerStarted = () => Promise.resolve();
-        loadModelIfNeeded = () => Promise.resolve();
+        loadModelIfNeeded = mocks.loadModel;
     },
 }));
 
@@ -45,11 +56,18 @@ const createProcess = () => Object.assign(new EventEmitter(), {
 
 beforeEach(() => {
     mocks.spawn.mockReset();
+    mocks.loadModel.mockReset().mockResolvedValue(undefined);
+    mocks.checkDevice.mockReset().mockResolvedValue(undefined);
+    mocks.devices.mockReset().mockResolvedValue([]);
+    mocks.select.mockReset().mockResolvedValue('cpu');
+    mocks.fail.mockReset().mockResolvedValue(undefined);
     mocks.inference.mockReset();
     mocks.readFile.mockReset().mockResolvedValue(new Uint8Array([1]));
     mocks.prepareAudio.mockReset().mockResolvedValue({ wavPath: 'audio.wav', cleanup: () => Promise.resolve() });
     vi.spyOn(process, 'on').mockReturnValue(process);
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
 const createSourceSession = () => {
@@ -171,7 +189,7 @@ it('does not carry an empty VAD result into another request or hide unrelated fa
         return Promise.reject(new Error('Unrelated inference failure'));
     });
     await expect(runner.transcribe('microphone.wav', { runId: 2, language: 'ru', useVad: true }))
-        .rejects.toThrow('Unrelated inference failure');
+        .rejects.toThrow(process.platform === 'win32' ? 'Transcription failed. Try again later.' : 'Unrelated inference failure');
 });
 
 it('preserves cancellation even when VAD reports zero speech', async () => {
@@ -293,4 +311,188 @@ it('waits for the cancelled server to close and rejects its trailing output', as
     expect(onStdoutChunk.mock.calls).toEqual([[{ runId: 22, chunk: text }]]);
     expect(onProgressPercent).toHaveBeenCalledWith({ runId: 22, value: 25 });
     expect(onProgressPercent).not.toHaveBeenCalledWith(expect.objectContaining({ value: 99 }));
+});
+
+it.runIf(process.platform === 'win32')('waits for the device check and closes each failed server before falling back', async () => {
+    const runner = new Whisper({});
+    const first = createProcess();
+    const second = createProcess();
+    mocks.devices.mockResolvedValue(['cuda', 'Vulkan1']);
+    mocks.select.mockImplementationOnce(async (spec: WindowsDeviceSpec, signal: AbortSignal) => {
+        for (const device of await spec.devices(signal)) {
+            await expect(spec.probe(device, signal)).rejects.toThrow('Unsupported device');
+        }
+        await spec.probe('cpu', signal);
+        return 'cpu';
+    });
+    mocks.spawn.mockReset().mockImplementationOnce(() => {
+        queueMicrotask(() => first.stderr.emit('data', 'whisper_backend_init_gpu: using CUDA0 backend'));
+        return first;
+    }).mockImplementationOnce(() => {
+        queueMicrotask(() => second.stderr.emit('data', 'whisper_backend_init_gpu: using Vulkan1 backend'));
+        return second;
+    }).mockReturnValueOnce(createProcess());
+    mocks.checkDevice.mockRejectedValueOnce(new Error('Unsupported device')).mockRejectedValueOnce(new Error('Unsupported device'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mocks.inference.mockResolvedValue({ ok: true, text: 'Ready' });
+    const init = runner.startServer({ serverBinPath: 'whisper', modelPath: 'model', vadModelPath: 'vad' });
+    const result = runner.transcribe('audio.wav', { runId: 1, language: 'en' });
+    await vi.waitFor(() => expect(first.kill).toHaveBeenCalledOnce());
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+    expect(mocks.inference).not.toHaveBeenCalled();
+    first.emit('close', 1);
+    await vi.waitFor(() => expect(second.kill).toHaveBeenCalledOnce());
+    expect(mocks.spawn).toHaveBeenNthCalledWith(2, 'whisper', expect.arrayContaining(['--device', '1']),
+        { env: { CUDA_VISIBLE_DEVICES: '-1' } });
+    second.emit('close', 1);
+    await init;
+    expect(await result).toBe('Ready');
+    expect(mocks.devices).toHaveBeenCalledOnce();
+    expect(mocks.spawn.mock.calls[2][1]).toContain('--no-gpu');
+    expect(mocks.inference).toHaveBeenCalledOnce();
+});
+
+it.runIf(process.platform === 'win32')('does not start a server after shutdown during discovery', async () => {
+    const runner = new Whisper({});
+    const probe = Promise.withResolvers<string>();
+    mocks.select.mockReturnValue(probe.promise);
+    const init = runner.startServer({ serverBinPath: 'whisper', modelPath: 'model', vadModelPath: 'vad' });
+    await vi.waitFor(() => expect(mocks.select).toHaveBeenCalledOnce());
+    const shutdown = runner.shutdown();
+    probe.resolve('cuda');
+    await expect(init).rejects.toMatchObject({ name: 'AbortError' });
+    await shutdown;
+    expect(mocks.spawn).not.toHaveBeenCalled();
+});
+
+const mockBackend = (name: string) => {
+    const child = createProcess();
+    child.kill.mockImplementation(() => {
+        queueMicrotask(() => child.emit('close', 0));
+        return true;
+    });
+    mocks.spawn.mockImplementationOnce(() => {
+        queueMicrotask(() => child.stderr.emit('data', 'whisper_backend_init_gpu: using ' + name + ' backend'));
+        return child;
+    });
+    return child;
+};
+
+it.runIf(process.platform === 'win32')('reuses the prepared WAV after a GPU crash and clears only the failed draft', async () => {
+    const onStdoutChunk = vi.fn();
+    const runner = new Whisper({ onStdoutChunk });
+    const first = mockBackend('CUDA0');
+    mockBackend('Vulkan0');
+    mocks.select.mockResolvedValueOnce('cuda').mockImplementationOnce(async (spec: WindowsDeviceSpec, signal: AbortSignal) => {
+        await spec.probe('Vulkan0', signal);
+        return 'Vulkan0';
+    });
+    mocks.inference.mockImplementationOnce(() => {
+        first.stdout.emit('data', '[00:00:00.000 --> 00:00:01.000] Failed draft\n');
+        first.emit('close', 0xC0000409);
+        return Promise.reject(new Error('fetch failed'));
+    }).mockResolvedValue({ ok: true, text: 'Recovered' });
+
+    const options = { runId: 55, language: 'en' };
+    await expect(runner.transcribe('audio.wav', options)).resolves.toBe('Recovered');
+    expect(mocks.fail).toHaveBeenCalledWith('whisper', 'cuda', expect.any(Error));
+    expect(mocks.prepareAudio).toHaveBeenCalledOnce();
+    expect(mocks.inference.mock.calls[0][0]).toEqual(mocks.inference.mock.calls[1][0]);
+    expect(mocks.checkDevice).toHaveBeenCalledOnce();
+    expect(onStdoutChunk.mock.calls.slice(-2)).toEqual([
+        [{ runId: 55, chunk: '', reset: true }],
+        [{ runId: 55, chunk: 'Recovered' }],
+    ]);
+    await expect(runner.transcribe('audio.wav', { ...options, runId: 56 })).resolves.toBe('Recovered');
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+    expect(mocks.inference).toHaveBeenCalledTimes(3);
+});
+
+it.runIf(process.platform === 'win32')('limits automatic inference retries even if both accelerators fail', async () => {
+    const runner = new Whisper({});
+    mockBackend('CUDA0');
+    mockBackend('Vulkan0');
+    mockBackend('CPU');
+    mocks.select.mockResolvedValueOnce('cuda').mockResolvedValueOnce('Vulkan0').mockResolvedValueOnce('cpu');
+    mocks.inference.mockRejectedValue(new Error('fetch failed'));
+    await expect(runner.transcribe('audio.wav', { runId: 1, language: 'en' })).rejects.toThrow('Transcription failed. Try again later.');
+    expect(mocks.fail).toHaveBeenCalledTimes(2);
+    expect(mocks.inference).toHaveBeenCalledTimes(2);
+    expect(mocks.spawn).toHaveBeenCalledTimes(3);
+});
+
+it.runIf(process.platform === 'win32')('does not blacklist a GPU for malformed input or file errors', async () => {
+    const runner = new Whisper({});
+    mockBackend('CUDA0');
+    mocks.select.mockResolvedValue('cuda');
+    mocks.readFile.mockRejectedValueOnce(new Error('Cannot read input'));
+    mocks.inference.mockResolvedValue({ ok: false, status: 500, errorText: 'Invalid input' });
+    const opts = { runId: 1, language: 'en' };
+    await expect(runner.transcribe('audio.wav', opts)).rejects.toThrow('Cannot read input');
+    await expect(runner.transcribe('audio.wav', opts)).rejects.toThrow('Transcription failed. Try again later.');
+    expect(mocks.fail).not.toHaveBeenCalled();
+    expect(mocks.inference).toHaveBeenCalledOnce();
+});
+
+it.runIf(process.platform === 'win32')('recovers a failed bundled model load without blacklisting bad user models', async () => {
+    const runner = new Whisper({});
+    mockBackend('CUDA0');
+    mockBackend('Vulkan0');
+    mocks.select.mockResolvedValueOnce('cuda').mockResolvedValueOnce('Vulkan0');
+    mocks.loadModel.mockRejectedValueOnce(new Error('Load timeout'));
+    mocks.inference.mockResolvedValue({ ok: true, text: 'Ready' });
+    const opts = { runId: 1, language: 'en' };
+    await expect(runner.transcribe('audio.wav', opts)).resolves.toBe('Ready');
+    expect(mocks.fail).toHaveBeenCalledWith('whisper', 'cuda', expect.any(Error));
+    expect(mocks.loadModel).toHaveBeenCalledTimes(2);
+    mocks.loadModel.mockRejectedValueOnce(new Error('Invalid model'));
+    await expect(runner.transcribe('audio.wav', { ...opts, modelPath: 'user/bad.bin' })).rejects.toThrow('Transcription failed. Try again later.');
+    expect(mocks.fail).toHaveBeenCalledOnce();
+    expect(mocks.inference).toHaveBeenCalledOnce();
+});
+
+it.runIf(process.platform === 'win32')('recovers a native GPU fault while loading a downloaded model', async () => {
+    const runner = new Whisper({});
+    const first = mockBackend('CUDA0');
+    mockBackend('Vulkan0');
+    mocks.select.mockResolvedValueOnce('cuda').mockResolvedValueOnce('Vulkan0');
+    mocks.loadModel.mockImplementationOnce(() => {
+        first.stderr.emit('data', 'CUDA error: out of memory');
+        first.emit('close', 1);
+        return Promise.reject(new Error('Socket closed'));
+    });
+    mocks.inference.mockResolvedValue({ ok: true, text: 'Ready' });
+    await expect(runner.transcribe('audio.wav', { runId: 1, language: 'en', modelPath: 'user/large.bin' })).resolves.toBe('Ready');
+    expect(mocks.fail).toHaveBeenCalledWith('whisper', 'cuda', expect.any(Error));
+    expect(mocks.loadModel).toHaveBeenCalledTimes(2);
+});
+
+it.runIf(process.platform === 'win32')('checks the actual backend even if the cached device passed an earlier probe', async () => {
+    const runner = new Whisper({});
+    mockBackend('Vulkan0');
+    mockBackend('CPU');
+    mocks.select.mockResolvedValueOnce('cuda').mockImplementationOnce(async (spec: WindowsDeviceSpec, signal: AbortSignal) => {
+        await spec.probe('cpu', signal);
+        return 'cpu';
+    });
+    mocks.inference.mockResolvedValue({ ok: true, text: 'CPU' });
+    await expect(runner.transcribe('audio.wav', { runId: 1, language: 'en' })).resolves.toBe('CPU');
+    expect(mocks.fail).toHaveBeenCalledWith('whisper', 'cuda', expect.any(Error));
+    expect(mocks.checkDevice).toHaveBeenCalledOnce();
+    expect(mocks.inference).toHaveBeenCalledOnce();
+});
+
+it.runIf(process.platform === 'win32')('kills a hanging probe on timeout without starting real inference', async () => {
+    const runner = new Whisper({});
+    const server = mockBackend('CUDA0');
+    const check = new AbortController();
+    mocks.select.mockImplementationOnce((spec: WindowsDeviceSpec) => spec.probe('cuda', check.signal));
+    mocks.checkDevice.mockImplementationOnce((signal: AbortSignal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('Probe timeout')));
+        check.abort();
+    }));
+    await expect(runner.transcribe('audio.wav', { runId: 1, language: 'en' })).rejects.toThrow('Transcription failed. Try again later.');
+    expect(server.kill).toHaveBeenCalledOnce();
+    expect(mocks.prepareAudio).not.toHaveBeenCalled();
+    expect(mocks.inference).not.toHaveBeenCalled();
 });

@@ -2,6 +2,20 @@ import { spawn } from 'child_process';
 import os from 'os';
 import path from 'path';
 
+// A normal CLI error may be caused by a bad input file. Windows faults use NTSTATUS exit codes.
+export const isAcceleratorFailure = (error: unknown): boolean => {
+    if (!(error instanceof Error)) return false;
+    const code = 'exitCode' in error ? error.exitCode : undefined;
+    return (typeof code === 'number' && (code < 0 || code >= 0x80000000 || code === 3))
+        || error.message === 'Native process timed out'
+        || /invalid device: Vulkan\d+|no matching GPU device found/iu.test(error.message)
+        || /VK_ERROR_|(?:vulkan|gpu|device|ggml_vk).{0,80}(?:failed|error|lost|out of memory)|(?:failed to|cannot) (?:initialize|allocate|find) (?:the )?(?:vulkan|gpu|device)/iu.test(error.message);
+};
+
+// Both Vulkan CLIs enumerate drivers even for CPU work. Keep a broken ICD out of fallback processes.
+export const cpuEnvironment = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+    process.platform === 'win32' ? { ...env, VK_ICD_FILENAMES: 'NUL' } : env;
+
 export const runNativeProcess = (binary: string, args: string[], signal: AbortSignal, cwd: string, env?: NodeJS.ProcessEnv, stdoutLimit = 2_000_000, lowPriority = false, acceptedExitCodes = [0]): Promise<{ stdout: string; stderr: string }> =>
     new Promise((resolve, reject) => {
         signal.throwIfAborted();

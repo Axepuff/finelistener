@@ -289,6 +289,8 @@ describe('source transcription', () => {
             const runId = transcribeSession.mock.calls[0][1].runId;
 
             fake.emitTranscribeText({ runId, source: 'system', offsetSec: 2, chunk: '[00:00:01.000 --> 00:00:02.000] Hello\n' });
+            fake.emitTranscribeText({ runId, source: 'microphone', offsetSec: 2, chunk: '[00:00:00.000 --> 00:00:01.000] Discarded attempt\n' });
+            fake.emitTranscribeText({ runId, source: 'microphone', reset: true, chunk: '' });
             fake.emitTranscribeText({ runId, source: 'microphone', offsetSec: 2, chunk: '[00:00:00.000 --> 00:00:01.000] Earlier\n' });
             expect(store.draftTranscript?.segments.map((segment) => [segment.startSec, segment.source])).toEqual([[2, 'microphone'], [3, 'system']]);
             expect(store.plainText).toBe('Earlier Hello');

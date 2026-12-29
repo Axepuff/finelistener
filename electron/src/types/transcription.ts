@@ -30,6 +30,7 @@ export interface TranscribeOpts {
 export interface TranscriptionTextEvent {
     runId: number;
     chunk: string;
+    reset?: boolean;
     source?: RecordingSource;
     offsetSec?: number;
 }

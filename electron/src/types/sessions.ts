@@ -83,7 +83,7 @@ interface LegacySpeakerProvenance extends SpeakerProvenanceBase {
 export interface NemotronSpeakerProvenance extends SpeakerProvenanceBase {
     engine: 'nemotron-3';
     backend: 'cpu' | 'vulkan' | 'metal';
-    device: 'cpu' | 'vulkan:0' | 'metal';
+    device: 'cpu' | `vulkan:${number}` | 'metal';
     preset: 'v3-offline';
     modelSha256: string;
     runtimeSha256: string;

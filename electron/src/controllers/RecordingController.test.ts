@@ -45,3 +45,17 @@ it('returns a storage-full code through controller and preload without an IPC er
 
     await expect(bridge.api!.startSystemRecording()).resolves.toEqual({ error: 'recording-storage-full' });
 });
+
+it('blocks late starts, including an availability check that resolves after closing begins', async () => {
+    let closing = false;
+    const ipc = { handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+        bridge.handlers.set(channel, handler);
+    } } as unknown as IpcMain;
+    const service = registerRecordingController(ipc, () => null, undefined, () => closing);
+    const start = vi.spyOn(service, 'startRecording');
+    const pending = bridge.handlers.get('recording:start')!();
+    closing = true;
+    await expect(pending).rejects.toThrow('Recording is unavailable.');
+    await expect(bridge.handlers.get('recording:start')!()).rejects.toThrow('Recording is unavailable.');
+    expect(start).not.toHaveBeenCalled();
+});

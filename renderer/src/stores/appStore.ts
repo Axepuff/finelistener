@@ -146,12 +146,12 @@ export class AppStore {
     }
 
     getPlaybackSource() {
-        const { activeSessionId, audioMode, audioSourcePath } = this.workspace;
-        if (!this.adapter || !activeSessionId || !audioSourcePath || this.isPlaybackSuspended) return null;
+        const { activeSession, audioMode, audioSourcePath } = this.workspace;
+        if (!this.adapter || !activeSession || !audioSourcePath || this.isPlaybackSuspended) return null;
 
         return {
-            url: this.adapter.getPlaybackUrl(audioSourcePath),
-            waveform: this.adapter.getWaveformPeaks(activeSessionId, audioMode),
+            url: this.adapter.getPlaybackUrl(activeSession, audioMode),
+            waveform: this.adapter.getWaveformPeaks(activeSession.id, audioMode),
         };
     }
 

@@ -162,7 +162,7 @@ it('preserves the previous transcript when cancelled before any source completes
     expect(repository.session.transcript?.segments[0].text).toBe('Previous');
 });
 
-it('keeps the complete previous recognition when a replacement is cancelled before its first result', async () => {
+it.each(process.platform === 'win32' ? ['first', 'cancel', 'crash'] : ['first'])('keeps the previous recognition on %s', async (failure) => {
     const repository = createRepository();
     const original: SessionTranscriptV1 = {
         version: 1,
@@ -186,9 +186,11 @@ it('keeps the complete previous recognition when a replacement is cancelled befo
     repository.session.transcript = structuredClone(original);
     const operation = new AbortController();
     const transcribe = vi.fn().mockImplementation(() => {
+        if (failure === 'crash') throw new Error('Server exited');
         operation.abort();
         return Promise.resolve('Unfinished words');
     });
+    if (failure !== 'first') transcribe.mockResolvedValueOnce('Replacement');
 
     await expect(transcribeSessionSources('session', { runId: 2, language: 'en' }, repository,
         transcribe, operation.signal)).rejects.toThrow();

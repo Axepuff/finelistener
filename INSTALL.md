@@ -1,31 +1,32 @@
-# Install FineListener beta
+# Install the FineListener release candidate
 
-Download builds only from [FineListener Releases](https://github.com/Axepuff/finelistener/releases). This guide covers **1.6.0-beta.1**.
+Download builds only from [FineListener Releases](https://github.com/Axepuff/finelistener/releases). This guide covers **1.6.0-rc.1**.
 
 ## Choose a download
 
 | Computer | Recommended download |
 | --- | --- |
-| Windows x64, no compatible GPU or unsure | `FineListener-1.6.0-beta.1-win-x64-cpu-setup.exe` |
-| Windows x64 with a compatible GPU and current graphics drivers | `FineListener-1.6.0-beta.1-win-x64-gpu-setup.exe` |
-| Mac with Apple Silicon (M1 or later) | `FineListener-1.6.0-beta.1-mac-arm64.dmg` |
+| Windows x64 | `FineListener-1.6.0-rc.1-win-x64-setup.exe` |
+| Mac with Apple Silicon (M1 or later) | `FineListener-1.6.0-rc.1-mac-arm64.dmg` |
 
-Windows requires Windows 10 version 1903 or later. The Mac beta targets macOS 15 or later on Apple Silicon; no Intel Mac, Windows ARM or Linux build is provided. ZIP archives are also available for manual extraction.
+Windows requires Windows 10 version 1903 or later. The Mac build targets macOS 15 or later on Apple Silicon; no Intel Mac, Windows ARM or Linux build is provided. A Mac ZIP archive is also available for manual extraction.
 
-Both Windows builds can analyze speakers on CPU. The GPU build additionally supports Vulkan speaker analysis and CUDA/Vulkan transcription. The Mac build supports Metal and CPU. You do not need Node.js, Python, a CUDA Toolkit or a Hugging Face account to use the app.
+The Windows installer includes CPU, CUDA and Vulkan support. Installation, transcription with the included model and speaker analysis work offline. The Mac build supports Metal and CPU. You do not need Node.js, Python, a CUDA Toolkit or a Hugging Face account to use the app.
 
 ## Windows
 
 1. Run the downloaded `-setup.exe` and start FineListener.
-2. This beta is not signed with a trusted publisher certificate. If SmartScreen shows **Windows protected your PC**, verify that the file came from the official release, then choose **More info → Run anyway** if available. Organization policies or Smart App Control may prevent an override; do not disable system-wide protection to install the beta.
+2. This release candidate is not signed with a trusted publisher certificate. If SmartScreen shows **Windows protected your PC**, verify that the file came from the official release, then choose **More info → Run anyway** if available. Organization policies or Smart App Control may prevent an override; do not disable system-wide protection to install the beta.
 3. Allow microphone access when prompted if you want to record a microphone.
 
-For a ZIP build, extract the entire archive before running `Finelistener.exe`. Keep the files together.
+On first use, FineListener checks acceleration locally with synthetic data. Transcription tries CUDA on discrete NVIDIA cards, then Vulkan on compatible discrete cards, then CPU. Speaker analysis in Auto and optional summaries try Vulkan before CPU. Computers with only integrated graphics use CPU. After a hardware or driver change, use the same installation.
+
+Before upgrading, quit the previous version and back up your sessions and recordings. Use the same Windows account. Setup reuses the previous Inno GPU installation directory. Older Squirrel installations remain separate. Launch the new **FineListener** shortcut and check your sessions and settings before removing an older installation.
 
 ## macOS
 
 1. Open the `.dmg` and drag **Finelistener.app** into **Applications**. Eject the disk image, then launch the app from Applications.
-2. This beta uses an ad-hoc signature and is not notarized by Apple. If macOS blocks it because the developer cannot be verified, open **System Settings → Privacy & Security → Open Anyway** after attempting to launch it, then confirm **Open**. See [Apple's instructions](https://support.apple.com/en-sg/guide/mac-help/mchleab3a043/mac).
+2. This release candidate uses an ad-hoc signature and is not notarized by Apple. If macOS blocks it because the developer cannot be verified, open **System Settings → Privacy & Security → Open Anyway** after attempting to launch it, then confirm **Open**. See [Apple's instructions](https://support.apple.com/en-sg/guide/mac-help/mchleab3a043/mac).
 3. Allow microphone and system-audio recording permissions when requested for the sources you want to record. Restart the app if macOS requests it.
 
 If the verified official build remains blocked by download quarantine, you can remove that attribute from this app in Terminal:
@@ -59,17 +60,17 @@ Compare the result with the matching filename in `SHA256SUMS.txt` from the relea
 Windows PowerShell:
 
 ```powershell
-Get-FileHash .\FineListener-1.6.0-beta.1-win-x64-cpu-setup.exe -Algorithm SHA256
+Get-FileHash .\FineListener-1.6.0-rc.1-win-x64-setup.exe -Algorithm SHA256
 ```
 
 macOS Terminal:
 
 ```bash
-shasum -a 256 ~/Downloads/FineListener-1.6.0-beta.1-mac-arm64.dmg
+shasum -a 256 ~/Downloads/FineListener-1.6.0-rc.1-mac-arm64.dmg
 ```
 
 ## Updates and feedback
 
-This beta does not install updates automatically. Download and install a newer release when available. Keep a backup of important recordings before testing beta versions.
+This release candidate does not install updates automatically. Download and install a newer release when available. Keep a backup of important recordings before testing prereleases.
 
-Report problems in [GitHub Issues](https://github.com/Axepuff/finelistener/issues), including the app version, operating system, CPU/GPU build and steps to reproduce. Do not attach private recordings or transcripts unless you intend to share them publicly.
+Report problems in [GitHub Issues](https://github.com/Axepuff/finelistener/issues), including the app version, operating system, graphics hardware and steps to reproduce. Do not attach private recordings or transcripts unless you intend to share them publicly.

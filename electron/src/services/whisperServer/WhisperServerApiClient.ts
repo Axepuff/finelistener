@@ -1,3 +1,4 @@
+import { deviceCheckWav } from '../deviceCheckWav';
 import { Blob } from 'buffer';
 import { Agent, FormData, fetch as undiciFetch } from 'undici';
 import type { RequestInit as UndiciRequestInit } from 'undici';
@@ -61,6 +62,11 @@ export class WhisperServerApiClient {
 
         const res = await fetchWithTimeout(`${this.baseUrl}/load`, { method: 'POST', body: form }, timeoutMs);
 
+        if (process.platform === 'win32' && res.ok && res.headers.get('content-type')?.includes('application/json')) {
+            await res.body?.cancel();
+            throw new DOMException('Whisper could not open the model file', 'NotFoundError');
+        }
+
         if (!res.ok) {
             const errorText = await res.text().catch(() => '');
 
@@ -68,6 +74,13 @@ export class WhisperServerApiClient {
                 `Failed to load model for whisper-server (${res.status}): ${errorText || res.statusText}`,
             );
         }
+    }
+
+    public async checkDevice(signal: AbortSignal): Promise<void> {
+        // Health and model loading do not exercise inference kernels. Bypass VAD for this synthetic tone.
+        const result = await this.inference({ audioBuffer: deviceCheckWav(2), fileName: 'device-check.wav',
+            options: { runId: 0, language: 'en', useVad: false } }, signal);
+        if (!result.ok) throw new Error(`Device check failed with HTTP ${result.status}`);
     }
 
     public async inference(payload: InferencePayload, signal?: AbortSignal): Promise<InferenceResponse> {
@@ -109,6 +122,14 @@ export class WhisperServerApiClient {
         if (contentType.includes('application/json')) {
             const payloadJson = (await response.json()) as WhisperVerboseResponse;
 
+            // The pinned server also reports invalid WAV input as HTTP 200 with an error object.
+            if (process.platform === 'win32') {
+                if (payloadJson.error) {
+                    const input = /failed to read|conversion failed|missing|no 'file'/iu.test(payloadJson.error);
+                    return { ok: false, status: input ? 400 : 500, statusText: 'Inference failed', errorText: payloadJson.error };
+                }
+                if (typeof payloadJson.text !== 'string') throw new Error('Whisper returned an invalid transcript');
+            }
             return { ok: true, ...parseVerboseJson(payloadJson) };
         }
 

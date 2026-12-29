@@ -329,7 +329,7 @@ export class SessionsService {
 
         const session = await readJsonFile<SessionFileV1>(sessionFilePath);
 
-        if (!session || session.version !== SESSION_VERSION) {
+        if (!session || session.version !== SESSION_VERSION || session.id !== path.basename(sessionDir)) {
             throw new Error('Invalid session file');
         }
 
@@ -361,7 +361,7 @@ export class SessionsService {
             }
         }
 
-        return {
+        const details: SessionDetails = {
             ...toListItem(resolvedSession),
             audioMode,
             audioOriginalPath,
@@ -377,6 +377,11 @@ export class SessionsService {
             })),
             sourceWarnings: resolvedSession.sourceWarnings,
         };
+        this.playbackFiles.authorize(sessionDir, async (filePath) => {
+            if (!(await fs.lstat(sessionDir)).isDirectory()) throw new Error('Invalid session directory');
+            return this.resolveOwnedFile(sessionDir, path.relative(sessionDir, filePath));
+        }, audioWavPath, audioOptimizedWavPath);
+        return details;
     }
 
     public async createSessionFromImport(sourcePath: string): Promise<SessionDetails> {

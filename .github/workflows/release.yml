@@ -102,7 +102,7 @@ jobs:
           path: out/make/**/*
           if-no-files-found: error
 
-  build-win-gpu:
+  build-win:
     needs: lint-and-typecheck
     runs-on: windows-2022
     steps:
@@ -211,10 +211,33 @@ jobs:
 
       - name: Build and package
         shell: bash
-        run: npm run make:win-gpu
+        run: npm run make:win
 
-      - name: Check packaged Whisper without developer PATH
-        run: python scripts/smoke-whisper.py out/Finelistener-win32-x64/resources/whisper out/Finelistener-win32-x64/resources/models/ggml-base.bin --require-no-nvidia-driver
+      - name: Check Windows Setup, FFmpeg and Whisper
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path -LiteralPath 'out/make/FineListener-Setup.exe').Path
+          $source = (Resolve-Path -LiteralPath 'out/Finelistener-win32-x64').Path
+          $installed = Join-Path $env:RUNNER_TEMP ('finelistener-win-' + [guid]::NewGuid())
+          $installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=`"$installed`"")
+          $result = Start-Process -FilePath $setup -ArgumentList $installArgs -Wait -PassThru -WindowStyle Hidden
+          if ($result.ExitCode -ne 0) { throw "Windows Setup failed with exit code $($result.ExitCode)" }
+          foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File -Force) {
+            $relative = [IO.Path]::GetRelativePath($source, $file.FullName)
+            $target = Join-Path $installed $relative
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+              throw "Windows Setup did not correctly install '$relative'."
+            }
+          }
+          $bytes = (Get-ChildItem -LiteralPath $installed -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
+          Write-Host "Setup bytes: $((Get-Item $setup).Length), installed bytes: $bytes"
+          $ffmpeg = Join-Path $installed 'resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe'
+          $version = & $ffmpeg -version
+          if ($LASTEXITCODE -ne 0 -or $version[0] -notlike 'ffmpeg version 9.1-*') {
+            throw "Unexpected installed FFmpeg version: $($version[0])"
+          }
+          python scripts/smoke-whisper.py "$installed/resources/whisper" "$installed/resources/models/ggml-base.bin" --require-no-nvidia-driver
 
       - name: Upload Nemotron component
         uses: actions/upload-artifact@v4
@@ -229,72 +252,12 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: finelistener-win-x64-gpu
-          path: out/make/**/*
-          if-no-files-found: error
-
-  build-win-cpu:
-    needs: lint-and-typecheck
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Check out the validated Whisper source
-        uses: actions/checkout@v4
-        with:
-          repository: ggml-org/whisper.cpp
-          ref: 30c5194c9691e4e9a98b3dea9f19727397d3f46e
-          path: whisper.cpp
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - run: npm ci
-
-      - name: Build whisper.cpp (CPU), miniaudio, and prepare models
-        shell: bash
-        run: npm run prebuild:assets:win-cpu
-
-      - name: Build and package
-        shell: bash
-        run: npm run make:win-cpu
-
-      - name: Check packaged Whisper without developer PATH
-        run: python scripts/smoke-whisper.py out/Finelistener-win32-x64/resources/whisper out/Finelistener-win32-x64/resources/models/ggml-base.bin
-
-      - name: Verify Nemotron release component
-        run: python scripts/verify-speaker-release.py build-assets/win-x64-cpu/nemotron/component.json
-
-      - name: Smoke test installed Nemotron on CPU and available GPU
-        run: python scripts/smoke-nemotron.py win-x64-cpu
-
-      - name: Upload Nemotron component
-        uses: actions/upload-artifact@v4
-        with:
-          name: nemotron-win-x64-cpu
-          path: |
-            build-assets/release-components/*.zip
-            build-assets/release-components/*-component.json
-          compression-level: 0
-          if-no-files-found: error
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: finelistener-win-x64-cpu
-          path: out/make/**/*
+          name: finelistener-win-x64
+          path: out/make/FineListener-Setup.exe
           if-no-files-found: error
 
   release:
-    needs: [build-mac, build-win-gpu, build-win-cpu]
+    needs: [build-mac, build-win]
     runs-on: ubuntu-latest
     permissions:
       contents: write

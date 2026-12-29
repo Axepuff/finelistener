@@ -3,6 +3,8 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SessionSourceRun } from '../types/sessions';
+import { playbackUrl } from '../types/playback';
+import { PlaybackFiles } from './PlaybackFiles';
 import { SessionsService } from './SessionsService';
 import { SessionSpeakerWorkflow } from './SessionSpeakerWorkflow';
 
@@ -183,6 +185,71 @@ it('opens legacy sessions without assigning invented source labels', async () =>
     expect(session.audioMode).toBe('optimized');
     expect(await fs.readFile(session.audioOriginalPath)).toEqual(wav(1000));
     expect(session.audioOptimizedWavPath).toBeTruthy();
+});
+
+it('serves only opened session audio and revokes both playback URLs after deletion', async () => {
+    const sourcePath = path.join(environment.root, 'Запись #1.wav');
+    await fs.writeFile(sourcePath, wav(1000));
+    const imported = await new SessionsService().createSessionFromImport(sourcePath);
+    const playback = new PlaybackFiles();
+    const service = new SessionsService(undefined, playback);
+    const url = playbackUrl(imported.id, 'original');
+    expect((await playback.handle(new Request(url))).status).toBe(404);
+    const session = await service.getSession(imported.id);
+    for (const mode of ['original', 'optimized'] as const) {
+        const resource = playbackUrl(session.id, mode);
+        const audio = await fs.readFile(mode === 'original' ? session.audioWavPath : session.audioOptimizedWavPath!);
+        const head = await playback.handle(new Request(resource, { method: 'HEAD' }));
+        expect(head.status).toBe(200);
+        expect(head.body).toBeNull();
+        expect(head.headers.get('Content-Length')).toBe(String(audio.length));
+        const range = await playback.handle(new Request(resource, { headers: { Range: 'bytes=13-31' } }));
+        expect(range.status).toBe(206);
+        expect(Buffer.from(await range.arrayBuffer())).toEqual(audio.subarray(13, 32));
+    }
+    expect((await playback.handle(new Request(url, { method: 'POST' }))).status).toBe(405);
+    for (const invalid of [
+        url.replace('playback', 'other'), url + '?unused', url + '/extra', url.replace('original', 'session.json'),
+        'local-file://playback/' + encodeURIComponent(sourcePath), 'local-file:///' + encodeURIComponent(sourcePath),
+    ]) {
+        expect((await playback.handle(new Request(invalid))).status).toBe(404);
+    }
+    await service.optimizeSessionAudio(imported.id, 'original');
+    expect((await playback.handle(new Request(playbackUrl(imported.id, 'optimized')))).status).toBe(404);
+    await service.optimizeSessionAudio(imported.id, 'optimized');
+    await service.deleteSession(imported.id);
+    await fs.mkdir(path.dirname(session.audioWavPath), { recursive: true });
+    await fs.writeFile(session.audioWavPath, wav(1000));
+    expect((await playback.handle(new Request(url))).status).toBe(404);
+    expect((await playback.handle(new Request(playbackUrl(imported.id, 'optimized')))).status).toBe(404);
+});
+
+it('rejects a manifest belonging to another session before authorizing playback', async () => {
+    const dir = path.join(environment.root, 'sessions', 'first');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'session.json'), JSON.stringify({ version: 1, id: 'second' }));
+    await expect(new SessionsService().getSession('first')).rejects.toThrow('Invalid session file');
+});
+
+it('rechecks directory ownership when opening a previously authorized URL', async () => {
+    const id = 'Запись с пробелами';
+    const sessionDir = path.join(environment.root, 'sessions', id);
+    await fs.mkdir(sessionDir, { recursive: true });
+    await fs.writeFile(path.join(sessionDir, 'original.wav'), wav(1000));
+    await fs.writeFile(path.join(sessionDir, 'session.json'), JSON.stringify({
+        version: 1, id, title: id, createdAt: 1, updatedAt: 1, sourceKind: 'recorded', audioMode: 'original',
+        audio: { originalFileName: 'original.wav', originalPath: 'original.wav' },
+    }));
+    const playback = new PlaybackFiles();
+    await new SessionsService(undefined, playback).getSession(id);
+    const url = playbackUrl(id, 'original');
+    expect((await playback.handle(new Request(url, { method: 'HEAD' }))).status).toBe(200);
+    const moved = path.join(environment.root, 'moved');
+    await fs.rename(sessionDir, moved);
+    await fs.symlink(moved, sessionDir, 'junction');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await playback.handle(new Request(url))).status).toBe(404);
+    expect(log).toHaveBeenCalledOnce();
 });
 
 it('removes an incomplete import when audio conversion fails', async () => {
