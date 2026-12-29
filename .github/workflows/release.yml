@@ -213,7 +213,7 @@ jobs:
         shell: bash
         run: npm run make:win
 
-      - name: Check Windows Setup and installed Whisper
+      - name: Check Windows Setup, FFmpeg and Whisper
         shell: pwsh
         run: |
           $setup = (Resolve-Path -LiteralPath 'out/make/FineListener-Setup.exe').Path
@@ -232,6 +232,11 @@ jobs:
           }
           $bytes = (Get-ChildItem -LiteralPath $installed -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
           Write-Host "Setup bytes: $((Get-Item $setup).Length), installed bytes: $bytes"
+          $ffmpeg = Join-Path $installed 'resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe'
+          $version = & $ffmpeg -version
+          if ($LASTEXITCODE -ne 0 -or $version[0] -notlike 'ffmpeg version 9.1-*') {
+            throw "Unexpected installed FFmpeg version: $($version[0])"
+          }
           python scripts/smoke-whisper.py "$installed/resources/whisper" "$installed/resources/models/ggml-base.bin" --require-no-nvidia-driver
 
       - name: Upload Nemotron component
