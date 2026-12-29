@@ -24,7 +24,7 @@ process.env.SPEAKER_MEASUREMENT_RUN = path.basename(outputRoot);
 const appDirectory = (outputDir) => path.join(outputDir, 'Finelistener-win32-x64');
 const installerPath = (outputDir) => {
     const makeDirectory = path.join(outputDir, 'make');
-    if (isGpu) return path.join(makeDirectory, 'FineListener-GPU-Setup.exe');
+    if (isGpu) return path.join(makeDirectory, 'FineListener-Setup.exe');
 
     const squirrelDirectory = path.join(makeDirectory, 'squirrel.windows', 'x64');
     const installer = fs.readdirSync(squirrelDirectory).find((file) => file.endsWith(' Setup.exe'));
@@ -54,7 +54,7 @@ if (process.argv[3] === '--make-one') {
     const outDir = path.join(outputRoot, name);
     const options = { dir: root, platform: 'win32', arch: 'x64', interactive: true, outDir };
     const build = isGpu ? api.package(options).then(() => {
-        const result = spawnSync(process.execPath, [path.join(__dirname, 'make-win-gpu-setup.cjs'),
+        const result = spawnSync(process.execPath, [path.join(__dirname, 'make-win-setup.cjs'),
             appDirectory(outDir), path.join(outDir, 'make')], { cwd: root, stdio: 'inherit' });
         if (result.error) throw result.error;
         if (result.status !== 0) throw new Error('GPU installer build failed');

@@ -9,6 +9,8 @@ import type { StructuredTranscriptionResult } from './whisperServer/utils';
 import { formatActivityFailure } from '../utils/errorDetails';
 
 export class TranscriptionService {
+    public readonly ready: Promise<void>;
+
     public get isBusy(): boolean {
         return this.activeOperation !== null;
     }
@@ -40,8 +42,16 @@ export class TranscriptionService {
                 } : event);
             },
         });
-        this.init().catch((error: unknown) => {
-            callbacks.onStderrChunk?.(`Failed to initialize transcription server: ${String(error)}`);
+        process.on('beforeExit', this.handleProcessExit);
+        process.on('exit', this.handleProcessExit);
+        this.ready = this.init().catch((error: unknown) => {
+            if (error instanceof Error && error.name === 'AbortError') return;
+            if (process.platform !== 'win32') {
+                callbacks.onStderrChunk?.(`Failed to initialize transcription server: ${String(error)}`);
+                return;
+            }
+            console.error('Failed to initialize transcription server', error);
+            callbacks.onStderrChunk?.('Transcription is unavailable. Try again later.');
         });
     }
 
@@ -82,10 +92,17 @@ export class TranscriptionService {
         this.activeOperation = operation;
         this.operationFinished = new Promise((resolve) => { this.finishOperation = resolve; });
         try {
+            // Both tracks belong to one run and share a single automatic retry.
+            let retried = false;
+            const claimRetry = () => {
+                if (retried) return false;
+                retried = true;
+                return true;
+            };
             return await transcribeSessionSources(sessionId, opts, sessions, async (audioPath, options, pass) => {
                 operation.signal.throwIfAborted();
                 this.sourcePass = pass;
-                return this.serverRunner.transcribeResult(audioPath, options);
+                return this.serverRunner.transcribeResult(audioPath, options, claimRetry);
             }, operation.signal, (source, error) => {
                 this.callbacks.onStderrChunk?.(`\n${formatActivityFailure(
                     `Source transcription failed · session ${sessionId} · run ${opts.runId} · ${source}`, error,
@@ -102,7 +119,7 @@ export class TranscriptionService {
     public async stopAndWait(): Promise<boolean> {
         const finished = this.operationFinished;
         const stopped = this.stop();
-        await finished;
+        await Promise.all([finished, this.serverRunner.shutdown()]);
         return stopped;
     }
 
@@ -114,6 +131,10 @@ export class TranscriptionService {
         return stoppedServer || hadOperation;
     }
 
+    public async recheckDevice(): Promise<void> {
+        if (process.platform === 'win32' && !this.isBusy) await this.init();
+    }
+
     private async init() {
         const { serverBinPath, modelPath, vadModelPath } = resolveWhisperPaths();
 
@@ -122,8 +143,5 @@ export class TranscriptionService {
             modelPath: modelPath,
             vadModelPath: vadModelPath,
         });
-
-        process.on('beforeExit', this.handleProcessExit);
-        process.on('exit', this.handleProcessExit);
     }
 }

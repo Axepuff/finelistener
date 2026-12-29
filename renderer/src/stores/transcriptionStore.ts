@@ -484,14 +484,18 @@ export class TranscriptionStore {
         if (!this.isEventCurrent(event.runId)) return;
 
         if (event.source) {
-            const previous = this.sourceDrafts[event.source];
+            if (event.reset && !event.chunk) {
+                delete this.sourceDrafts[event.source];
+                return;
+            }
+            const previous = event.reset ? undefined : this.sourceDrafts[event.source];
 
             this.sourceDrafts[event.source] = {
                 text: (previous?.text ?? '') + event.chunk,
                 offset: event.offsetSec ?? previous?.offset ?? this.draftOffsetSeconds,
             };
         } else {
-            this.draftSource += event.chunk;
+            this.draftSource = event.reset ? event.chunk : this.draftSource + event.chunk;
         }
     }
 

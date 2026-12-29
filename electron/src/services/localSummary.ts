@@ -5,7 +5,9 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { app } from 'electron';
-import { runNativeProcess } from './nativeProcess';
+import { failWindowsDevice, selectWindowsDevice, summaryDevices, type WindowsDevice } from './windowsDevices';
+import { cpuEnvironment, isAcceleratorFailure, runNativeProcess } from './nativeProcess';
+import type { SummaryModelService } from './summaryModel';
 import { generateRecordingNotes, summaryContext } from './recordingNotes';
 import type { ReviewedSummaryChunk, SummarySourceRow, SummaryDraftProgress } from '../types/sessions';
 import type { RecordingSummaryOptions } from '../types/summaryOptions';
@@ -24,6 +26,47 @@ const runtimeBinary = (): string => {
     return path.join(directory, windows ? 'llama-completion.exe' : 'llama-completion');
 };
 
+const runtimeEnvironment = (binary: string): NodeJS.ProcessEnv => {
+    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+    return process.platform === 'win32' ? {
+        SystemRoot: systemRoot, WINDIR: systemRoot, USERPROFILE: os.homedir(), LOCALAPPDATA: process.env.LOCALAPPDATA,
+        PATH: [path.dirname(binary), path.join(systemRoot, 'System32')].join(path.delimiter), TEMP: os.tmpdir(),
+    } : { HOME: os.homedir(), TMPDIR: os.tmpdir(), PATH: '/usr/bin:/bin' };
+};
+
+const runCompletion = (binary: string, modelPath: string, device: WindowsDevice | undefined, input: string[],
+    maxTokens: number, signal: AbortSignal) => {
+    const env = runtimeEnvironment(binary);
+    const deviceArgs = !device ? [] : device === 'cpu' ? ['--device', 'none', '--gpu-layers', '0'] : ['--device', device];
+    // Relative filenames also work on Windows installations with a non-ASCII user profile.
+    return runNativeProcess(binary, [
+        ...deviceArgs, '--model', path.basename(modelPath), ...input, '--offline', '--no-conversation', '--no-display-prompt',
+        '--simple-io', '--no-escape', '--no-warmup', '--ctx-size', String(summaryContext), '--predict', String(maxTokens),
+        '--threads', String(Math.min(4, os.availableParallelism())), '--temp', '0', '--seed', '42',
+    ], signal, path.dirname(modelPath), device === 'cpu' ? cpuEnvironment(env) : env, 128_000, true);
+};
+
+const selectSummaryDevice = (binary: string, modelPath: string, signal: AbortSignal) =>
+    selectWindowsDevice({
+        engine: 'summary', binary,
+        devices: (check) => summaryDevices(binary, runtimeEnvironment(binary), check),
+        probe: async (candidate, check) => {
+            const { stderr } = await runCompletion(binary, modelPath, candidate, ['--verbose', '--prompt', 'One plus one ='], 1, check);
+            // Only the stderr tail is retained. The final breakdown reports self = model + context + compute in MiB.
+            const memory = stderr.split('\n').findLast((line) => line.includes('common_memory_breakdown_print:')
+                && line.includes('- ' + candidate + ' '));
+            const offloaded = memory && /\(\s*\d+\s*=\s*[1-9]\d*\s*\+\s*\d+\s*\+\s*[1-9]\d*\)/u.test(memory);
+            if (!stderr.includes('prompt eval time') || (candidate !== 'cpu' && !offloaded)) {
+                throw new Error('Summary runtime did not confirm inference on the selected device');
+            }
+        },
+    }, signal);
+
+export const diagnoseLocalSummary = async (model: SummaryModelService, signal: AbortSignal): Promise<void> => {
+    if (process.platform !== 'win32' || (await model.getStatus()).state !== 'ready') return;
+    await selectSummaryDevice(runtimeBinary(), await model.requireInstalled(signal), signal);
+};
+
 export const generateLocalSummary = async (
     rows: SummarySourceRow[], modelPath: string, signal: AbortSignal, progress: (message: string) => void,
     onReviewed: (chunks: ReviewedSummaryChunk[], progress?: SummaryDraftProgress) => Promise<void>, cachedChunks?: ReviewedSummaryChunk[], languageHint?: string,
@@ -35,11 +78,8 @@ export const generateLocalSummary = async (
     const modelFile = path.basename(modelPath);
     const promptFile = `prompt-${randomUUID()}.txt`;
     const promptPath = path.join(directory, promptFile);
-    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
-    const env: NodeJS.ProcessEnv = process.platform === 'win32' ? {
-        SystemRoot: systemRoot, WINDIR: systemRoot, USERPROFILE: os.homedir(), LOCALAPPDATA: process.env.LOCALAPPDATA,
-        PATH: [path.dirname(binary), path.join(systemRoot, 'System32')].join(path.delimiter), TEMP: os.tmpdir(),
-    } : { HOME: os.homedir(), TMPDIR: os.tmpdir(), PATH: '/usr/bin:/bin' };
+    const env = cpuEnvironment(runtimeEnvironment(binary));
+    let device = process.platform === 'win32' ? await selectSummaryDevice(binary, modelPath, signal) : undefined;
     const writeInput = async (text: string): Promise<void> => {
         signal.throwIfAborted();
         await fs.writeFile(promptPath, text, { mode: 0o600, signal });
@@ -55,14 +95,19 @@ export const generateLocalSummary = async (
     };
     const complete = async (prompt: string, maxTokens: number): Promise<string | null> => {
         await writeInput(prompt);
-        // Relative filenames also work on Windows installations with a non-ASCII user profile.
-        const { stdout } = await runNativeProcess(binary, [
-            '--model', modelFile, '--file', promptFile, '--offline', '--no-conversation', '--no-display-prompt',
-            '--simple-io', '--no-escape', '--no-warmup', '--ctx-size', String(summaryContext), '--predict', String(maxTokens),
-            '--threads', String(Math.min(4, os.availableParallelism())), '--temp', '0', '--seed', '42',
-        ], signal, directory, env, 128_000, true);
-        const end = /\s*\[end of text\]\s*$/u.exec(stdout);
-        return end ? stdout.slice(0, end.index).trim() || null : null;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const { stdout } = await runCompletion(binary, modelPath, device, ['--file', promptFile], maxTokens, signal);
+                const end = /\s*\[end of text\]\s*$/u.exec(stdout);
+                return end ? stdout.slice(0, end.index).trim() || null : null;
+            } catch (error) {
+                signal.throwIfAborted();
+                if (!device || device === 'cpu' || !isAcceleratorFailure(error)) throw error;
+                await failWindowsDevice('summary', device, error);
+                device = await selectSummaryDevice(binary, modelPath, signal);
+                if (attempt > 0) throw error;
+            }
+        }
     };
     try {
         return await generateRecordingNotes(rows, { countTokens, complete }, progress, onReviewed, cachedChunks, languageHint, options, resume);

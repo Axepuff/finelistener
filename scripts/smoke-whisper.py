@@ -1,16 +1,40 @@
-"""Load the bundled Whisper model with a Windows system-only PATH and check server readiness."""
+"""Exercise two Whisper requests on one Windows server with a system-only PATH."""
 import argparse
 import ctypes
+import io
 import json
+import math
 import os
 from pathlib import Path
+import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
+import wave
+
+
+def check_inference(opener, port):
+    # Model loading alone never launches the CUDA kernels used by inference.
+    audio = io.BytesIO()
+    with wave.open(audio, 'wb') as wav:
+        wav.setparams((1, 2, 16000, 0, 'NONE', ''))
+        wav.writeframes(b''.join(struct.pack('<h', int(3000 * math.sin(2 * math.pi * 220 * i / 16000)))
+                                 for i in range(32000)))
+    body = (b'--whisper-smoke\r\nContent-Disposition: form-data; name="file"; filename="test.wav"\r\n'
+            b'Content-Type: audio/wav\r\n\r\n' + audio.getvalue() +
+            b'\r\n--whisper-smoke\r\nContent-Disposition: form-data; name="response_format"\r\n\r\n'
+            b'verbose_json\r\n--whisper-smoke--\r\n')
+    for _ in range(2):
+        request = urllib.request.Request(f'http://127.0.0.1:{port}/inference', data=body,
+                                         headers={'Content-Type': 'multipart/form-data; boundary=whisper-smoke'})
+        with opener.open(request, timeout=90) as response:
+            if not isinstance(json.load(response).get('text'), str):
+                raise ValueError('Whisper did not return a transcript')
 
 
 def main():
@@ -18,6 +42,9 @@ def main():
     parser.add_argument('runtime', type=Path)
     parser.add_argument('model', type=Path)
     parser.add_argument('--require-no-nvidia-driver', action='store_true')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--auto-device', action='store_true', help='Let the native server choose its default GPU')
+    selection.add_argument('--require-backend', choices=['cuda', 'vulkan'], help='Fail if inference uses another backend')
     args = parser.parse_args()
     if sys.platform != 'win32':
         raise ValueError('Run this Windows runtime check on Windows')
@@ -35,7 +62,11 @@ def main():
             raise ValueError('This check requires a machine without an NVIDIA driver')
         log_path = Path(temporary) / 'server.log'
         command = [str(runtime / 'whisper-server.exe'), '--model', str(model),
-                   '--host', '127.0.0.1', '--port', str(port), '--no-gpu', '--threads', '2']
+                   '--host', '127.0.0.1', '--port', str(port), '--threads', '2']
+        if args.require_backend == 'vulkan':
+            env['CUDA_VISIBLE_DEVICES'] = '-1'
+        if not args.auto_device and not args.require_backend:
+            command.append('--no-gpu')
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with log_path.open('wb') as log:
             process = subprocess.Popen(command, cwd=temporary, env=env, stdout=log, stderr=log,
@@ -49,13 +80,21 @@ def main():
                     try:
                         with opener.open(f'http://127.0.0.1:{port}/health', timeout=1) as response:
                             if json.load(response).get('status') == 'ok':
-                                print(json.dumps({'systemPathOnly': True, 'cpuModelLoaded': True,
-                                                  'nvidiaDriverPresent': nvidia_driver_present}))
-                                return
+                                break
                     except (urllib.error.URLError, TimeoutError):
                         pass  # The native server has not finished loading its model yet.
                     time.sleep(0.1)
-                raise TimeoutError('Whisper did not become ready within 60 seconds')
+                else:
+                    raise TimeoutError('Whisper did not become ready within 60 seconds')
+                check_inference(opener, port)
+                log.flush()
+                output = log_path.read_text(encoding='utf-8', errors='replace')
+                match = re.search(r'whisper_backend_init_gpu: using (\S+) backend', output)
+                backend = match[1] if match else 'CPU'
+                if args.require_backend and not backend.lower().startswith(args.require_backend):
+                    raise ValueError(f'Expected {args.require_backend} inference, got {backend}')
+                print(json.dumps({'systemPathOnly': True, 'inferenceRequests': 2,
+                                  'backend': backend, 'nvidiaDriverPresent': nvidia_driver_present}))
             except Exception:
                 log.flush()
                 print(log_path.read_text(encoding='utf-8', errors='replace')[-8000:], file=sys.stderr)

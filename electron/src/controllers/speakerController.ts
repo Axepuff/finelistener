@@ -21,6 +21,7 @@ export function registerSpeakerController(
     getMainWindow: () => BrowserWindow | null,
     sessions: SessionsService,
     isTranscriptionBusy: () => boolean,
+    startup?: Promise<void>,
 ): SessionSpeakerWorkflow {
     const workflow = new SessionSpeakerWorkflow(
         sessions,
@@ -44,7 +45,9 @@ export function registerSpeakerController(
         }
     };
 
-    ipc.handle('sessions:get-speaker-assets', () => safe('asset status', () => {
+    ipc.handle('sessions:get-speaker-assets', () => safe('asset status', async () => {
+        // Renderer startup also requests status. Let the initial Whisper probe release its working memory.
+        if (startup) await startup;
         ensureAvailable();
         return workflow.getAssetStatus();
     }));

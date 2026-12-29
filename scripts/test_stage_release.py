@@ -18,7 +18,8 @@ class ReleaseDownloadsTest(unittest.TestCase):
         self.artifacts = Path(self.temporary.name) / 'artifacts'
         self.output = Path(self.temporary.name) / 'release'
         for variant in ['win-x64-cpu', 'win-x64-gpu', 'mac-arm64']:
-            app = self.artifacts / f'finelistener-{variant}' / 'make'
+            platform = 'win-x64' if variant == 'win-x64-gpu' else variant
+            app = self.artifacts / f'finelistener-{platform}' / 'make'
             app.mkdir(parents=True)
             installer = 'exe' if variant.startswith('win-') else 'dmg'
             for extension in [installer, 'zip']:
@@ -42,12 +43,14 @@ class ReleaseDownloadsTest(unittest.TestCase):
     def test_same_named_platform_builds_remain_distinct_and_every_download_is_checksummed(self):
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
-        for variant in ['win-x64-cpu', 'win-x64-gpu']:
-            installer = self.output / f'FineListener-{VERSION}-{variant}-setup.exe'
-            self.assertEqual(installer.read_bytes(), f'{variant}-exe'.encode())
+        installer = self.output / f'FineListener-{VERSION}-win-x64-setup.exe'
+        self.assertEqual(list(self.output.glob('*.exe')), [installer])
+        self.assertEqual(installer.read_bytes(), b'win-x64-gpu-exe')
+        self.assertEqual(list(self.output.glob('FineListener-*-win-*.zip')), [])
+        self.assertEqual((self.output / f'FineListener-{VERSION}-mac-arm64.zip').read_bytes(), b'mac-arm64-zip')
         self.assertEqual((self.output / f'FineListener-{VERSION}-mac-arm64.dmg').read_bytes(), b'mac-arm64-dmg')
         entries = [line.split('  ', 1) for line in (self.output / 'SHA256SUMS.txt').read_text().splitlines()]
-        self.assertEqual(len(entries), 13)
+        self.assertEqual(len(entries), 8)
         self.assertEqual({name for _, name in entries}, {p.name for p in self.output.iterdir()} - {'SHA256SUMS.txt'})
         for expected, name in entries:
             self.assertEqual(hashlib.sha256((self.output / name).read_bytes()).hexdigest(), expected)
@@ -58,7 +61,7 @@ class ReleaseDownloadsTest(unittest.TestCase):
         self.assertEqual(list(self.output.glob('*.nupkg')), [])
 
     def test_incomplete_or_ambiguous_builds_do_not_create_a_release(self):
-        installer = self.artifacts / 'finelistener-win-x64-cpu/make/Finelistener.exe'
+        installer = self.artifacts / 'finelistener-win-x64/make/Finelistener.exe'
         installer.unlink()
         missing = self.stage()
         self.assertNotEqual(missing.returncode, 0)

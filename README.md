@@ -4,7 +4,7 @@ FineListener turns recordings and imported audio into searchable transcripts on 
 
 ## Download
 
-**1.6.0-rc.1 is a release candidate for manual testing.** [GitHub Releases](https://github.com/Axepuff/finelistener/releases) lists published builds for Windows x64 (choose CPU if unsure, or GPU for compatible hardware) and macOS 15+ on Apple Silicon. See the [installation guide](INSTALL.md) for checksums, signature warnings and permissions. Install updates manually.
+**1.6.0-rc.1 is a release candidate for manual testing.** [GitHub Releases](https://github.com/Axepuff/finelistener/releases) lists published builds for Windows x64 (one offline installer) and macOS 15+ on Apple Silicon. See the [installation guide](INSTALL.md) for checksums, signature warnings and permissions. Install updates manually.
 
 ## Your first transcript
 
@@ -27,13 +27,13 @@ To [report a problem](https://github.com/Axepuff/finelistener/issues), include t
 
 Use the [release checklist](RELEASE_CHECKLIST.md) to record results for each build and obtain manual approval before publishing.
 
-Update the version in `package.json` and `package-lock.json`, and prepare `RELEASE_NOTES.md` and `INSTALL.md` for that version. Push the matching `v<version>` tag from the checked release commit. The Release workflow checks the tag, runs typecheck, lint and tests, builds all three variants, verifies speaker components and stages distinct installer/ZIP names plus `SHA256SUMS.txt`. Updater-only Squirrel files are not published.
+Update the version in `package.json` and `package-lock.json`, and prepare `RELEASE_NOTES.md` and `INSTALL.md` for that version. Push the matching `v<version>` tag from the checked release commit. The Release workflow checks the tag, runs typecheck, lint and tests, builds Windows x64 and macOS arm64, verifies speaker components and stages the Windows Setup, Mac DMG and Mac ZIP with `SHA256SUMS.txt`.
 
 Tag runs upload the complete asset set to a **draft** GitHub Release. Versions containing a prerelease suffix are marked as prereleases. Inspect the draft and checks before publishing it, then verify anonymous installer and component downloads. A manual workflow run validates the same builds and staged assets without creating a release. The `release-assets` workflow artifact contains the exact files intended for publication.
 
-Windows preparation bundles the Visual C++/OpenMP libraries beside native helpers and CUDA runtime libraries beside Whisper in the GPU build. Whisper loads GPU backends as optional modules so a missing graphics driver does not block CPU startup. Before uploading Windows artifacts, CI loads the packaged transcription model with a system-only `PATH`. For the GPU build, CI runs the installer, compares the installed files to the packaged application and loads the installed model on a runner without an NVIDIA driver.
+Windows preparation bundles the Visual C++/OpenMP libraries beside native helpers and CUDA runtime libraries beside Whisper. Whisper loads GPU backends as optional modules so a missing graphics driver does not block CPU startup. Before packaging, `npm run make:win` runs two synthetic WAV requests on the same Whisper server using its native device selection. Run this on a physical GPU to exercise its kernels. Windows CI repeats inference on CPU with a system-only `PATH`. CI installs and compares the files on a runner without an NVIDIA driver.
 
-`npm run make:win-gpu` uses Inno Setup to make a per-user offline installer from the same package as the GPU ZIP. GitHub's Windows Server 2022 runner includes the compiler. To build locally, install Inno Setup 6.3 or later. Add `ISCC.exe` to `PATH` if it is outside the default Inno Setup 6 location.
+Prepare the Windows assets with `npm run prebuild:assets:win-gpu`. The internal `win-x64-gpu` asset key identifies the runtime with optional acceleration and CPU support. The legacy CPU-only build remains available for development. `npm run make:win` uses Inno Setup to create `out/make/FineListener-Setup.exe` for the current user. GitHub's Windows Server 2022 runner includes the compiler. To build locally, install Inno Setup 6.3 or later. Add `ISCC.exe` to `PATH` if it is outside the default Inno Setup 6 location.
 
 The minimal CUDA installation in CI omits `EULA.txt`, so the workflow downloads the matching official CUDA 12.4 license with a pinned SHA-256 before compiling and passes it to runtime preparation. Local full-toolkit builds use their installed `EULA.txt` by default.
 
@@ -49,11 +49,10 @@ All builds use **Nemotron 3 Diarization Q8 with NeMo-Speech.cpp 0.3.0**. Speaker
 
 | Build | Speaker analysis devices |
 | --- | --- |
-| Windows x64 CPU | CPU; no graphics card required |
-| Windows x64 GPU | Vulkan GPU or CPU |
+| Windows x64 | Vulkan GPU or CPU |
 | macOS Apple Silicon (arm64) | Metal GPU or CPU |
 
-The remembered **Speaker analysis device** setting applies to automatic analysis and standalone retry. Auto selects an available GPU before inference, otherwise CPU. CPU forces CPU even on a GPU-capable computer; GPU requires a compatible device. An inference failure preserves the saved transcript and existing labels. A failed GPU run is not silently retried on CPU: select CPU and retry explicitly.
+The remembered **Speaker analysis device** setting applies to automatic analysis and standalone retry. On Windows, Auto checks discrete GPUs with short local inference and falls back to CPU. Integrated-only systems use CPU. Whisper tries CUDA on NVIDIA before Vulkan. Speaker analysis and local summaries use Vulkan for acceleration. CPU forces CPU even on a GPU-capable computer; GPU requires a compatible device. An inference failure preserves the saved transcript and existing labels. A failed GPU run is not silently retried on CPU: select CPU and retry explicitly.
 
 Packaged builds include the pinned Nemotron model and runtime. The first availability check automatically verifies and extracts the bundled archive into the local component cache, without a download or a setup action in the UI. Later checks reuse the verified cache; repair also uses the bundled archive. Legacy builds without the archive retain the download fallback. System Python, CUDA Toolkit and Hugging Face login are not required for speaker inference. Native overlapping intervals remain acoustic evidence; ambiguous text retains Unknown. The sherpa and Community runtimes, workers and build dependencies have been removed. Their saved results remain readable without reanalysis or deleting user data.
 
@@ -61,7 +60,7 @@ Packaged builds include the pinned Nemotron model and runtime. The first availab
 
 Each `prebuild:assets:*` command runs `python scripts/prepare-nemotron.py <win-x64-cpu|win-x64-gpu|mac-arm64>`. The lock is `scripts/nemotron-assets.json`. Python 3.12 and its standard library are sufficient for acquisition; no gated credentials, pip packages or Python runtime are shipped. Windows preparation enables UTF-8 paths in the executable manifest (Windows 10 1903 or later) and records the modification. macOS preparation preserves executable permissions and copies the upstream dylib aliases as regular files. Runtime libraries stay isolated from Whisper.
 
-Build resources contain manifests, notices and the runtime/model ZIP (about 110 MB CPU, 124 MB Vulkan, 117 MB Metal). `npm run measure:speaker:installer -- win-x64-gpu` (or `win-x64-cpu`) produces matched Windows baseline/component installer measurements and enforces the 200000000-byte addition limit. `scripts/verify-speaker-release.py` validates all three platform manifests and every archive member before upload. The Nemotron components PR workflow prepares each platform and runs `scripts/smoke-nemotron.py` against the extracted archive on its target OS. The smoke check uses only three seconds of generated audio on CPU and, when available, GPU; it is not a performance benchmark.
+Build resources contain manifests, notices and the runtime/model ZIP (about 110 MB CPU, 124 MB Vulkan, 117 MB Metal). `npm run measure:speaker:installer -- win-x64-gpu` produces matched Windows baseline/component installer measurements and enforces the 200000000-byte addition limit. `scripts/verify-speaker-release.py` validates both release manifests and every archive member before upload. The Nemotron components PR workflow prepares each platform and runs `scripts/smoke-nemotron.py` against the extracted archive on its target OS. The smoke check uses only three seconds of generated audio on CPU and, when available, GPU; it is not a performance benchmark.
 
 The hosted macOS workflow explicitly uses `--cpu-only`: the pinned upstream runtime crashes in the VM's paravirtualized Metal driver during inference. CPU and Metal were also checked on a physical Apple M1 with macOS 15.7.3; the user's Metal benchmark processed 2,983.168 seconds of audio in 15.634 seconds. See the acceptance report for scope and results. First-time Metal capability detection can take about a minute while the OS compiles shaders.
 
