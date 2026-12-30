@@ -72,15 +72,16 @@ export const CancelDownload: Story = {
     },
 };
 export const Remote: Story = {
-    play: async ({ canvas }) => {
+    play: async ({ canvas, canvasElement }) => {
         const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
-        await expect(settings.getByRole('combobox', { name: 'Transcription mode' })).toHaveValue('Local');
-        await userEvent.click(settings.getByRole('combobox', { name: 'Transcription mode' }));
-        await userEvent.click(await settings.findByRole('option', { name: 'Remote' }));
+        const page = within(canvasElement.ownerDocument.body);
+        await expect(settings.getByRole('textbox', { name: 'Transcription mode' })).toHaveValue('Local');
+        await userEvent.click(settings.getByRole('textbox', { name: 'Transcription mode' }));
+        await userEvent.click(await page.findByRole('option', { name: 'Remote' }));
         await expect(settings.getByRole('textbox', { name: 'Base URL' })).toBeVisible();
         await expect(settings.getByText(/Audio leaves this computer/)).toBeVisible();
-        await userEvent.click(settings.getByRole('combobox', { name: 'Transcription mode' }));
-        await userEvent.click(await settings.findByRole('option', { name: 'Local' }));
+        await userEvent.click(settings.getByRole('textbox', { name: 'Transcription mode' }));
+        await userEvent.click(await page.findByRole('option', { name: 'Local' }));
         await expect(settings.queryByRole('textbox', { name: 'Base URL' })).not.toBeInTheDocument();
     },
 };
