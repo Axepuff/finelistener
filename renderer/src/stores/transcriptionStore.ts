@@ -1,17 +1,18 @@
 import type { RecordingSource, SessionSummary, SessionSummaryDraft, SessionTranscriptSegmentV1, SessionTranscriptV1 } from 'electron/src/types/sessions';
-import type { TranscribeOpts, TranscriptionProgressEvent, TranscriptionTextEvent } from 'electron/src/types/transcription';
+import type { TranscribeOpts, TranscriptionProgressEvent, TranscriptionTextEvent, TranscribeResult, TranscriptionMode } from 'electron/src/types/transcription';
 import type { WhisperModelName } from 'electron/src/types/whisper';
 import type { ActivityLogStore } from './activityLogStore';
 import { ProgressEstimate } from './progressEstimate';
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 import type { TranscriptionRunOutcome } from 'renderer/src/features/transcribe-state/src/model/transcriptionWorkflow';
 import type { RendererAdapter } from './rendererAdapter';
-import { transcriptToPlainText, parseTranscript, transcriptToHtml, transcriptToText } from './transcriptFormat';
+import { transcriptToPlainText, parseTranscript, transcriptToHtml, transcriptToText, structuredResultToTranscript } from './transcriptFormat';
 import { commandFailure, commandSuccess, type CommandResult, type DeepReadonly, type Segment } from './types';
 
 export interface StartTranscriptionOptions {
     language: string;
-    model: WhisperModelName;
+    mode?: TranscriptionMode;
+    model?: WhisperModelName;
     modelPath?: string;
     maxContext?: number;
     maxLen?: number;
@@ -66,6 +67,8 @@ export class TranscriptionStore {
 
     private activeRunId: number | null = null;
 
+    private runModeValue: TranscriptionMode = 'local';
+
     private runIsCurrent: (() => boolean) | null = null;
 
     private lifecycleId = 0;
@@ -112,6 +115,10 @@ export class TranscriptionStore {
 
     get isRunning(): boolean {
         return this.activeRunId !== null;
+    }
+
+    get runMode(): TranscriptionMode {
+        return this.runModeValue;
     }
 
     get runOutcome(): TranscriptionRunOutcome {
@@ -251,7 +258,8 @@ export class TranscriptionStore {
         }
         if (!isCurrent()) return { status: 'replaced' };
 
-        const runId = this.beginRun(request.segment, isCurrent);
+        const mode = request.options.mode ?? 'local';
+        const runId = this.beginRun(request.segment, isCurrent, mode);
         const lifecycleId = this.lifecycleId;
 
         this.sourceSessionId = request.sourceAware ? request.sessionId ?? null : null;
@@ -259,6 +267,7 @@ export class TranscriptionStore {
         const transcribeOptions: TranscribeOpts = {
             runId,
             language: request.options.language,
+            mode,
             model: request.options.model,
             sessionId: request.sessionId,
             optimized: request.optimized,
@@ -267,6 +276,7 @@ export class TranscriptionStore {
             maxLen: request.options.maxLen ?? 0,
             splitOnWord: request.options.splitOnWord,
             useVad: request.options.useVad,
+            microphoneGateEnabled: request.options.microphoneGateEnabled,
             segment: request.segment ? { ...request.segment } : undefined,
         };
 
@@ -397,6 +407,7 @@ export class TranscriptionStore {
     replaceSavedTranscript(transcript: DeepReadonly<SessionTranscriptV1> | null): void {
         this.invalidateRun();
         this.savedTranscriptValue = transcript;
+        this.runModeValue = transcript?.sourceRun?.settings.mode ?? 'local';
         this.previousTranscriptKept = false;
         this.draftSource = '';
         this.sourceDrafts = {};
@@ -416,10 +427,11 @@ export class TranscriptionStore {
         this.duplicateFilterPreferenceValue = enabled;
     }
 
-    private beginRun(segment: Segment | undefined, isCurrent: () => boolean): number {
+    private beginRun(segment: Segment | undefined, isCurrent: () => boolean, mode: TranscriptionMode): number {
         this.estimate.start();
         this.runId += 1;
         this.activeRunId = this.runId;
+        this.runModeValue = mode;
         this.runIsCurrent = isCurrent;
         this.draftSource = '';
         this.sourceDrafts = {};
@@ -432,10 +444,12 @@ export class TranscriptionStore {
         return this.runId;
     }
 
-    private completeRun(runId: number, transcriptSource: string): void {
+    private completeRun(runId: number, transcriptSource: TranscribeResult): void {
         if (this.activeRunId !== runId) return;
 
-        this.savedTranscriptValue = parseTranscript(transcriptSource, this.draftOffsetSeconds);
+        this.savedTranscriptValue = typeof transcriptSource === 'string' ?
+            parseTranscript(transcriptSource, this.draftOffsetSeconds) :
+            structuredResultToTranscript(transcriptSource, this.draftOffsetSeconds);
         this.draftSource = '';
         this.sourceDrafts = {};
         this.progressValue = 100;
@@ -483,6 +497,14 @@ export class TranscriptionStore {
         if (!event || typeof event.chunk !== 'string') return;
         if (!this.isEventCurrent(event.runId)) return;
 
+        if (this.runModeValue === 'remote') {
+            if (event.reset && !event.chunk) {
+                if (event.source) delete this.sourceDrafts[event.source];
+                else this.draftSource = '';
+            }
+            return;
+        }
+
         if (event.source) {
             if (event.reset && !event.chunk) {
                 delete this.sourceDrafts[event.source];
@@ -501,6 +523,7 @@ export class TranscriptionStore {
 
     private handleTranscribeProgress(event: TranscriptionProgressEvent): void {
         if (!event || !Number.isFinite(event.value) || !this.isEventCurrent(event.runId)) return;
+        if (this.runModeValue === 'remote') return;
 
         this.progressValue = Math.min(100, Math.max(0, event.value));
         this.estimate.update(this.progressValue / 100);

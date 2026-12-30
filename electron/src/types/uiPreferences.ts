@@ -1,10 +1,11 @@
 import { isUserSummaryPresets, type SummaryPromptPreset } from './summaryPresets';
+import { DEFAULT_TRANSCRIPTION_SETTINGS, normalizeTranscriptionSettings, type TranscriptionSettings } from './transcription';
 
 export const UI_PREFERENCE_KEYS = [
     'homeSidebarWidth', 'homeRightSidebarWidth', 'recordingSystemDevice', 'recordingMicrophoneDevice',
     'recordingRecoveryWarningDays', 'recordingRecoveryQuotaBytes', 'recordingDerivedCacheBudgetBytes',
     'transcriptDuplicateFilterEnabled', 'transcribeWhenRecordingStops',
-    'speakerLabelsEnabled', 'speakerCompute', 'summaryPromptPresets',
+    'speakerLabelsEnabled', 'speakerCompute', 'summaryPromptPresets', 'transcriptionSettings',
 ] as const;
 
 export type UiPreferenceKey = (typeof UI_PREFERENCE_KEYS)[number];
@@ -22,6 +23,7 @@ export interface UiPreferenceValueMap {
     speakerLabelsEnabled: boolean;
     speakerCompute: 'auto' | 'cpu' | 'gpu';
     summaryPromptPresets: SummaryPromptPreset[];
+    transcriptionSettings: TranscriptionSettings;
 }
 
 export const UI_PREFERENCE_DEFAULTS: UiPreferenceValueMap = {
@@ -37,6 +39,7 @@ export const UI_PREFERENCE_DEFAULTS: UiPreferenceValueMap = {
     speakerLabelsEnabled: true,
     speakerCompute: 'auto',
     summaryPromptPresets: [],
+    transcriptionSettings: DEFAULT_TRANSCRIPTION_SETTINGS,
 };
 
 export const isUiPreferenceKey = (value: unknown): value is UiPreferenceKey => {
@@ -60,6 +63,7 @@ export const isUiPreferenceValue = <K extends UiPreferenceKey>(
     if (key === 'transcriptDuplicateFilterEnabled' || key === 'speakerLabelsEnabled' || key === 'transcribeWhenRecordingStops') return typeof value === 'boolean';
     if (key === 'speakerCompute') return value === 'auto' || value === 'cpu' || value === 'gpu';
     if (key === 'summaryPromptPresets') return isUserSummaryPresets(value);
+    if (key === 'transcriptionSettings') return normalizeTranscriptionSettings(value) !== null;
 
     return false;
 };

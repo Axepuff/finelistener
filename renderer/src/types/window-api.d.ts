@@ -12,7 +12,7 @@ import type { SessionDetails, SessionListItem, SessionRawSpan, SessionSpeakerAss
 import type { SessionAudioMode, SessionWaveformPeaks } from 'electron/src/types/sessions';
 import type { SummaryModelStatus } from 'electron/src/types/summaryModel';
 import type { RecordingSummaryOptions } from 'electron/src/types/summaryOptions';
-import type { AnalyzeSpeakersOptions, SpeakerAnalysisProgressEvent, SpeakerAssetStatus, TranscribeOpts, SessionTranscribeOpts, TranscriptionTextEvent, TranscriptionProgressEvent } from 'electron/src/types/transcription';
+import type { AnalyzeSpeakersOptions, SpeakerAnalysisProgressEvent, SpeakerAssetStatus, TranscribeOpts, SessionTranscribeOpts, TranscriptionTextEvent, TranscriptionProgressEvent, TranscriptionSettings, RemoteConnectionInput, RemoteConnectionStatus, RemoteConnectionTestResult, TranscribeResult } from 'electron/src/types/transcription';
 import type { UiPreferenceKey, UiPreferenceValueMap } from 'electron/src/types/uiPreferences';
 import type { WhisperModelDownloadProgress, WhisperModelInfo, WhisperModelName } from 'electron/src/types/whisper';
 
@@ -46,7 +46,7 @@ declare global {
                 mergeSpeakers: (sessionId: string, sourceId: string | null, targetId: string | null) => Promise<SessionDetails>;
                 revealFolder: (sessionId: string) => Promise<boolean>;
             };
-            transcribeStream: (audioPath: string, opts: TranscribeOpts) => Promise<string>;
+            transcribeStream: (audioPath: string, opts: TranscribeOpts) => Promise<TranscribeResult>;
             saveText: (content: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
             startSystemRecording: (options?: RecordingStartOptions) => Promise<StartRecordingResult>;
             stopSystemRecording: () => Promise<FinalizeRecordingResult>;
@@ -75,6 +75,10 @@ declare global {
             onRecordingError: (cb: (payload: { message: string }) => void) => () => void;
             transcribeSession: (sessionId: string, options: SessionTranscribeOpts) => Promise<SessionDetails>;
             stopTranscription: () => Promise<boolean>;
+            saveTranscriptionSettings: (settings: TranscriptionSettings) => Promise<TranscriptionSettings>;
+            getRemoteConnectionStatus: () => Promise<RemoteConnectionStatus>;
+            saveRemoteConnection: (input: RemoteConnectionInput) => Promise<RemoteConnectionStatus>;
+            testRemoteConnection: (input: RemoteConnectionInput, settings: TranscriptionSettings) => Promise<RemoteConnectionTestResult>;
             getWhisperModels: () => Promise<WhisperModelInfo[]>;
             downloadWhisperModel: (modelName: WhisperModelName) => Promise<void>;
             cancelWhisperModelDownload: (modelName: WhisperModelName) => Promise<void>;

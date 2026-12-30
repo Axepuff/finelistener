@@ -14,6 +14,7 @@ export const EmptyWorkspace: React.FC = observer(() => {
     const [isDraggingFile, setIsDraggingFile] = useState(false);
     const [importError, setImportError] = useState('');
     const importDisabled = !store.isElectron || store.operations.isBusy;
+    const isRemoteTranscription = store.transcriptionControl.mode === 'remote';
 
     const importAudio = async (file?: File) => {
         setImportError('');
@@ -65,7 +66,9 @@ export const EmptyWorkspace: React.FC = observer(() => {
                 <Stack gap={8}>
                     <Title order={1} fz={26} lh="34px" fw={600}>{'Record or import audio'}</Title>
                     <Text c="var(--brand-color-text-secondary)" maw={560}>
-                        {'FineListener turns speech into text, labels speakers and writes a summary. Runs offline. Audio never leaves this computer.'}
+                        {isRemoteTranscription ?
+                            'FineListener turns speech into text, labels speakers and writes a summary. Remote transcription sends audio to the configured server.' :
+                            'FineListener turns speech into text, labels speakers and writes a summary. Runs offline. Audio never leaves this computer.'}
                     </Text>
                 </Stack>
                 <div className={styles.cards}>

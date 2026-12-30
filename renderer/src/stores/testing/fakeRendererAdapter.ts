@@ -1,6 +1,7 @@
 import type { RecordingLevel, RecordingProgress, RecordingState } from 'electron/src/services/RecordingService';
 import type { FinalizeRecordingResult } from 'electron/src/types/recordingArchive';
-import type { TranscriptionTextEvent, TranscriptionProgressEvent } from 'electron/src/types/transcription';
+import { DEFAULT_TRANSCRIPTION_SETTINGS } from '../../../../electron/src/types/transcription';
+import type { TranscriptionTextEvent, TranscriptionProgressEvent, TranscriptionSettings, RemoteConnectionStatus } from 'electron/src/types/transcription';
 import type { SpeakerAnalysisProgressEvent } from 'electron/src/types/transcription';
 import type { SummaryProgressEvent } from 'electron/src/types/sessions';
 import type { SummaryModelStatus } from 'electron/src/types/summaryModel';
@@ -26,6 +27,8 @@ interface AdapterListeners {
 export interface FakeRendererAdapterController {
     adapter: RendererAdapter;
     get activeListenerCount(): number;
+    get transcriptionSettings(): TranscriptionSettings;
+    get remoteConnectionStatus(): RemoteConnectionStatus;
     emitTranscribeText: (event: TranscriptionTextEvent) => void;
     emitTranscribeProgress: (event: TranscriptionProgressEvent) => void;
     emitTranscribeLog: (line: string) => void;
@@ -60,6 +63,12 @@ export const createFakeRendererAdapter = (
     const unavailable = (): Promise<never> => Promise.reject(
         new Error('Not configured in fake renderer adapter'),
     );
+    let transcriptionSettings: TranscriptionSettings = DEFAULT_TRANSCRIPTION_SETTINGS;
+    let remoteConnectionStatus: RemoteConnectionStatus = {
+        baseUrl: DEFAULT_TRANSCRIPTION_SETTINGS.remote.baseUrl,
+        hasApiKey: false,
+        encryptionAvailable: true,
+    };
     const adapter: RendererAdapter = {
         obsidian: {
             getOptions: () => Promise.resolve({ folder: null, plain: false, timestamped: true }),
@@ -96,6 +105,24 @@ export const createFakeRendererAdapter = (
         transcribe: () => Promise.resolve(''),
         transcribeSession: unavailable,
         stopTranscription: () => Promise.resolve(false),
+        saveTranscriptionSettings: (settings) => {
+            transcriptionSettings = settings;
+            return Promise.resolve(settings);
+        },
+        getRemoteConnectionStatus: () => Promise.resolve(remoteConnectionStatus),
+        saveRemoteConnection: (input) => {
+            remoteConnectionStatus = {
+                ...remoteConnectionStatus,
+                baseUrl: input.baseUrl,
+                hasApiKey: input.apiKey === undefined ? remoteConnectionStatus.hasApiKey : input.apiKey.length > 0,
+            };
+            transcriptionSettings = {
+                ...transcriptionSettings,
+                remote: { ...transcriptionSettings.remote, baseUrl: input.baseUrl },
+            };
+            return Promise.resolve(remoteConnectionStatus);
+        },
+        testRemoteConnection: () => Promise.resolve({ ok: true, message: 'Connection test succeeded.' }),
         saveText: () => Promise.resolve({ ok: true }),
         startSystemRecording: unavailable,
         stopSystemRecording: unavailable,
@@ -113,13 +140,17 @@ export const createFakeRendererAdapter = (
         cancelWhisperModelDownload: () => Promise.resolve(),
         importWhisperModelFromFile: () => Promise.resolve(null),
         openDevTools: () => Promise.resolve(true),
-        getUiPreference: <K extends UiPreferenceKey>(key: K) => (
-            Promise.resolve((key === 'speakerLabelsEnabled' ? false : UI_PREFERENCE_DEFAULTS[key]) as UiPreferenceValueMap[K])
-        ),
+        getUiPreference: <K extends UiPreferenceKey>(key: K) => {
+            if (key === 'transcriptionSettings') return Promise.resolve(transcriptionSettings as UiPreferenceValueMap[K]);
+            return Promise.resolve((key === 'speakerLabelsEnabled' ? false : UI_PREFERENCE_DEFAULTS[key]) as UiPreferenceValueMap[K]);
+        },
         setUiPreference: <K extends UiPreferenceKey>(
-            _key: K,
+            key: K,
             value: UiPreferenceValueMap[K],
-        ) => Promise.resolve(value),
+        ) => {
+            if (key === 'transcriptionSettings') transcriptionSettings = value as TranscriptionSettings;
+            return Promise.resolve(value);
+        },
         onTranscribeText: (callback) => subscribe(listeners.transcribeText, callback),
         onTranscribeProgress: (callback) => subscribe(listeners.transcribeProgress, callback),
         onTranscribeLog: (callback) => subscribe(listeners.transcribeLog, callback),
@@ -136,6 +167,12 @@ export const createFakeRendererAdapter = (
 
     return {
         adapter,
+        get transcriptionSettings() {
+            return transcriptionSettings;
+        },
+        get remoteConnectionStatus() {
+            return remoteConnectionStatus;
+        },
         get activeListenerCount() {
             return listeners.transcribeText.size +
                 listeners.transcribeProgress.size +

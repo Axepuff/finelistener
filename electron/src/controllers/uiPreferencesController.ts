@@ -7,13 +7,29 @@ import {
     type UiPreferenceKey,
     type UiPreferenceValueMap,
 } from '../types/uiPreferences';
+import { normalizeTranscriptionSettings } from '../types/transcription';
 
 const uiPreferencesStore = new Store<UiPreferenceValueMap>({
     name: 'ui-preferences',
     defaults: UI_PREFERENCE_DEFAULTS,
 });
 
-export const getUiPreferenceValue = <K extends UiPreferenceKey>(key: K): UiPreferenceValueMap[K] => uiPreferencesStore.get(key);
+export const getUiPreferenceValue = <K extends UiPreferenceKey>(key: K): UiPreferenceValueMap[K] => {
+    const value = uiPreferencesStore.get(key);
+    if (key === 'transcriptionSettings') {
+        const normalized = normalizeTranscriptionSettings(value);
+        if (normalized && normalized !== value) uiPreferencesStore.set(key, normalized);
+        return (normalized ?? UI_PREFERENCE_DEFAULTS.transcriptionSettings) as UiPreferenceValueMap[K];
+    }
+    return value;
+};
+
+export const setUiPreferenceValue = <K extends UiPreferenceKey>(key: K, value: UiPreferenceValueMap[K]): UiPreferenceValueMap[K] => {
+    if (!isUiPreferenceValue(key, value)) throw new Error(`Invalid ui preference value for key "${key}"`);
+    const stored = key === 'transcriptionSettings' ? normalizeTranscriptionSettings(value)! : value;
+    uiPreferencesStore.set(key, stored);
+    return uiPreferencesStore.get(key);
+};
 
 export function registerUiPreferencesController(ipc: IpcMain, _getMainWindow: () => BrowserWindow | null): void {
     // IPC channel to read a persisted UI preference from electron-store.

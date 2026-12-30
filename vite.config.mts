@@ -1,20 +1,22 @@
-import path from 'path';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-const featuresRoot = path.resolve(__dirname, 'renderer/src/features');
+const configDir = path.dirname(fileURLToPath(import.meta.url));
+const featuresRoot = path.resolve(configDir, 'renderer/src/features');
 
 export default defineConfig({
-    root: path.resolve(__dirname, 'renderer'),
+    root: path.resolve(configDir, 'renderer'),
     base: './',
     resolve: {
         alias: {
             '@~': featuresRoot,
-            renderer: path.resolve(__dirname, 'renderer'),
+            renderer: path.resolve(configDir, 'renderer'),
         },
     },
     build: {
-        outDir: path.resolve(__dirname, 'dist/renderer')
+        outDir: path.resolve(configDir, 'dist/renderer')
     },
     server: {
         host: '127.0.0.1',

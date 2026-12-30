@@ -8,6 +8,7 @@ import { AudioSourceBar } from '../AudioSourceBar/AudioSourceBar';
 import { TranscribeAdvancedSettings } from '../TranscribeAdvancedSettings/TranscribeAdvancedSettings';
 import { TranscriptionProgress } from './TranscriptionProgress';
 import { RecordingSettings } from './RecordingSettings';
+import { RemoteConnectionSettings } from './RemoteConnectionSettings';
 import './Settings.css';
 import { WhisperModelSelect } from '../WhisperModelSelect/WhisperModelSelect';
 
@@ -26,11 +27,27 @@ const TranscribeControl: React.FC = observer(() => {
     const store = useAppStore();
     const control = store.transcriptionControl;
     const [isCustomModelImporting, setIsCustomModelImporting] = useState(false);
-    const { language: lang, model, useCustomModelFile, customModelFile, maxContext, maxLen, splitOnWord, useVad, microphoneGateEnabled } = control;
+    const {
+        activeLanguage: lang,
+        model,
+        useCustomModelFile,
+        customModelFile,
+        activeMaxContext: maxContext,
+        activeMaxLen: maxLen,
+        activeSplitOnWord: splitOnWord,
+        activeUseVad: useVad,
+        activeMicrophoneGateEnabled: microphoneGateEnabled,
+    } = control;
 
     const appendLog = useCallback((message: string) => {
         store.activityLog.appendEvent(message);
     }, [store]);
+
+    const updateSettings = useCallback((update: (draft: typeof control) => void) => {
+        void store.updateTranscriptionSettings(update).then((result) => {
+            if (!result.ok) appendLog(result.message);
+        });
+    }, [appendLog, store]);
 
     const handleImportCustomModel = async () => {
         if (isCustomModelImporting) return;
@@ -40,8 +57,12 @@ const TranscribeControl: React.FC = observer(() => {
             if (!result.ok) {
                 appendLog(result.message);
             } else if (result.value) {
-                control.setCustomModelFile(result.value);
-                control.setUseCustomModelFile(true);
+                const imported = result.value;
+                const saved = await store.updateTranscriptionSettings((draft) => {
+                    draft.setCustomModelFile(imported);
+                    draft.setUseCustomModelFile(true);
+                });
+                if (!saved.ok) appendLog(saved.message);
                 appendLog(`Imported model file: ${result.value.fileName}`);
             }
         } finally {
@@ -78,52 +99,81 @@ const TranscribeControl: React.FC = observer(() => {
                 <RecordingSettings />
                 <Select
                     w="100%"
+                    label="API type"
+                    data={[{ value: 'whisper-cpp', label: 'whisper.cpp' }]}
+                    value={control.apiType}
+                    disabled={Boolean(store.connectionSettingsBlockReason)}
+                    onChange={() => undefined}
+                />
+                <Select
+                    w="100%"
+                    label="Transcription mode"
+                    data={[{ value: 'local', label: 'Local' }, { value: 'remote', label: 'Remote' }]}
+                    value={control.mode}
+                    disabled={Boolean(store.connectionSettingsBlockReason)}
+                    aria-description={store.connectionSettingsBlockReason}
+                    onChange={(value) => {
+                        if (value !== 'local' && value !== 'remote') return;
+                        void store.setTranscriptionMode(value).then((result) => {
+                            if (!result.ok) appendLog(result.message);
+                        });
+                    }}
+                />
+                <Select
+                    w="100%"
                     label="Language"
                     data={langData}
                     value={lang}
+                    disabled={Boolean(store.transcriptionSettingsBlockReason)}
                     onChange={(value) => {
                         if (!value) return;
-                        control.setLanguage(value);
+                        updateSettings((draft) => draft.setActiveLanguage(value));
                     }}
                 />
 
-                <WhisperModelSelect
-                    value={useCustomModelFile ? null : model}
-                    onChange={(value) => { control.setModel(value); control.setUseCustomModelFile(false); }}
-                />
+                {control.mode === 'local' ? <>
+                    <WhisperModelSelect
+                        value={useCustomModelFile ? null : model}
+                        disabled={Boolean(store.transcriptionSettingsBlockReason)}
+                        onChange={(value) => updateSettings((draft) => {
+                            draft.setModel(value);
+                            draft.setUseCustomModelFile(false);
+                        })}
+                    />
 
-                <Stack gap={8}>
-                    <Button variant="subtle" className="settings-link" size="compact-xs" onClick={() => { void handleImportCustomModel(); }} disabled={isCustomModelImporting}>
-                        Use a local model file instead
-                    </Button>
-                    {useCustomModelFile ? (
-                        <Group gap={8} align="center">
-                            <Button
-                                variant="outline"
-                                onClick={handleImportCustomModel}
-                                disabled={isCustomModelImporting}
-                            >
-                                {'Choose file...'}
-                            </Button>
-                            <Text
-                                size="xs"
-                                c={customModelFile ? 'dimmed' : 'red'}
-                                style={{ flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}
-                            >
-                                {customModelFile?.fileName ?? 'No file selected'}
-                            </Text>
-                            {customModelFile ? (
+                    <Stack gap={8}>
+                        <Button variant="subtle" className="settings-link" size="compact-xs" onClick={() => { void handleImportCustomModel(); }} disabled={isCustomModelImporting || Boolean(store.transcriptionSettingsBlockReason)}>
+                            Use a local model file instead
+                        </Button>
+                        {useCustomModelFile ? (
+                            <Group gap={8} align="center">
                                 <Button
-                                    variant="subtle"
-                                    onClick={() => control.setCustomModelFile(null)}
-                                    disabled={isCustomModelImporting}
+                                    variant="outline"
+                                    onClick={handleImportCustomModel}
+                                    disabled={isCustomModelImporting || Boolean(store.transcriptionSettingsBlockReason)}
                                 >
-                                    {'Clear'}
+                                    {'Choose file...'}
                                 </Button>
-                            ) : null}
-                        </Group>
-                    ) : null}
-                </Stack>
+                                <Text
+                                    size="xs"
+                                    c={customModelFile ? 'dimmed' : 'red'}
+                                    style={{ flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}
+                                >
+                                    {customModelFile?.fileName ?? 'No file selected'}
+                                </Text>
+                                {customModelFile ? (
+                                    <Button
+                                        variant="subtle"
+                                        onClick={() => updateSettings((draft) => draft.setCustomModelFile(null))}
+                                        disabled={isCustomModelImporting || Boolean(store.transcriptionSettingsBlockReason)}
+                                    >
+                                        {'Clear'}
+                                    </Button>
+                                ) : null}
+                            </Group>
+                        ) : null}
+                    </Stack>
+                </> : <RemoteConnectionSettings />}
 
                 <Switch
                     checked={store.speakers.enabled}
@@ -177,15 +227,15 @@ const TranscribeControl: React.FC = observer(() => {
                 ) : null}
                 <TranscribeAdvancedSettings
                     maxContext={maxContext}
-                    onChangeMaxContext={(value) => control.setMaxContext(value)}
+                    onChangeMaxContext={(value) => updateSettings((draft) => draft.setActiveMaxContext(value))}
                     maxLen={maxLen}
-                    onChangeMaxLen={(value) => control.setMaxLen(value)}
+                    onChangeMaxLen={(value) => updateSettings((draft) => draft.setActiveMaxLen(value))}
                     splitOnWord={splitOnWord}
-                    onChangeSplitOnWord={(value) => control.setSplitOnWord(value)}
+                    onChangeSplitOnWord={(value) => updateSettings((draft) => draft.setActiveSplitOnWord(value))}
                     useVad={useVad}
-                    onChangeUseVad={(value) => control.setUseVad(value)}
+                    onChangeUseVad={(value) => updateSettings((draft) => draft.setActiveUseVad(value))}
                     microphoneGateEnabled={microphoneGateEnabled}
-                    onChangeMicrophoneGateEnabled={(value) => control.setMicrophoneGateEnabled(value)}
+                    onChangeMicrophoneGateEnabled={(value) => updateSettings((draft) => draft.setActiveMicrophoneGateEnabled(value))}
                 />
                 <TranscriptionError />
             </Stack>

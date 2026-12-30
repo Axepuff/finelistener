@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseVerboseJson } from './utils';
+import { parseStrictVerboseJson, parseVerboseJson } from './utils';
 
 it('groups Russian subword pieces into timed complete words and preserves original text', () => {
     const result = parseVerboseJson({ segments: [{ start: 0, end: 2, text: ' Привет, мир!', words: [
@@ -63,4 +63,44 @@ it('retains segment text when a timestamp is missing or invalid', () => {
         { startSec: 0, endSec: null, text: ' second' },
         { startSec: 3, endSec: null, text: ' third' },
     ]);
+});
+
+it('requires ordered timecoded segments for non-empty remote speech', () => {
+    const result = parseStrictVerboseJson({
+        text: 'Hello world',
+        segments: [
+            { start: 0, end: 1, text: 'Hello' },
+            { start: 1, end: 2, text: 'world' },
+        ],
+    });
+    expect(result.segments).toEqual([
+        { startSec: 0, endSec: 1, text: 'Hello' },
+        { startSec: 1, endSec: 2, text: 'world' },
+    ]);
+
+    expect(() => parseStrictVerboseJson({
+        text: 'Hello world',
+        segments: [
+            { start: 2, end: 3, text: 'world' },
+            { start: 0, end: 1, text: 'Hello' },
+        ],
+    })).toThrow('invalid verbose JSON');
+    expect(() => parseStrictVerboseJson({ text: 'Hello', segments: [] }))
+        .toThrow('invalid verbose JSON');
+    expect(() => parseStrictVerboseJson({
+        text: 'Hello', segments: [{ start: 0, end: Number.NaN, text: 'Hello' }],
+    })).toThrow('invalid verbose JSON');
+});
+
+it('allows empty remote speech, equal segment starts, and omitted words', () => {
+    expect(parseStrictVerboseJson({ text: '', segments: [] })).toEqual({ text: '', segments: [] });
+    const result = parseStrictVerboseJson({
+        text: 'Hello',
+        segments: [
+            { start: 0, end: 1, text: 'Hello' },
+            { start: 0, end: 1, text: 'Hello' },
+        ],
+    });
+    expect(result.segments).toHaveLength(2);
+    expect(result.segments?.[0].words).toBeUndefined();
 });

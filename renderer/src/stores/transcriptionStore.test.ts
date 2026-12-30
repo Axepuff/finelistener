@@ -220,4 +220,38 @@ describe('TranscriptionStore', () => {
         expect(fake.activeListenerCount).toBe(2);
         store.dispose();
     });
+
+    it('retains remote mode after failure and ignores streamed remote output', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        let rejectTranscription: (error: Error) => void = () => undefined;
+        const transcribe = vi.fn<RendererAdapter['transcribe']>(() => new Promise<string>((_resolve, reject) => {
+            rejectTranscription = reject;
+        }));
+        const fake = createFakeRendererAdapter({ transcribe });
+        const store = new TranscriptionStore(fake.adapter);
+
+        store.initialize();
+        try {
+            const run = store.start({
+                ...request,
+                options: { ...request.options, mode: 'remote' },
+            }, () => true);
+            const runId = transcribe.mock.calls[0][1].runId;
+
+            fake.emitTranscribeText({ runId, chunk: '[00:00:00.000 --> 00:00:01.000] Draft text\n' });
+            fake.emitTranscribeText({ runId, chunk: '', reset: true });
+            fake.emitTranscribeProgress({ runId, value: 0 });
+
+            expect(store.runMode).toBe('remote');
+            expect(store.draftTranscript).toBeNull();
+            expect(store.reportedProgress).toBeNull();
+
+            rejectTranscription(new Error('Remote request failed'));
+            expect(await run).toEqual({ status: 'failed', message: 'Transcription failed.' });
+            expect(store.runMode).toBe('remote');
+            expect(store.isRunning).toBe(false);
+        } finally {
+            store.dispose();
+        }
+    });
 });

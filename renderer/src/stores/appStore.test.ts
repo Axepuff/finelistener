@@ -789,6 +789,41 @@ describe('failed transcription recovery evidence', () => {
         },
     );
 
+    it('saves a remote connection with one adapter call and restores on failure', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const fake = createFakeRendererAdapter();
+        const store = new AppStore(fake.adapter);
+        store.initialize();
+        try {
+            const before = fake.transcriptionSettings.remote.baseUrl;
+            expect(await store.saveRemoteConnection('http://127.0.0.1:9000', 'key')).toMatchObject({ ok: true });
+            expect(fake.transcriptionSettings.remote.baseUrl).toBe('http://127.0.0.1:9000');
+            expect(fake.remoteConnectionStatus.hasApiKey).toBe(true);
+
+            const failing = createFakeRendererAdapter({
+                saveRemoteConnection: () => Promise.reject(new Error('save failed')),
+            });
+            const failingStore = new AppStore(failing.adapter);
+            failingStore.initialize();
+            try {
+                expect(await failingStore.saveRemoteConnection('http://127.0.0.1:9001')).toMatchObject({ ok: false });
+                expect(failing.transcriptionSettings.remote.baseUrl).toBe(before);
+            } finally { failingStore.dispose(); }
+        } finally { store.dispose(); }
+    });
+
+    it('does not persist a draft remote connection during test', async () => {
+        const fake = createFakeRendererAdapter();
+        const store = new AppStore(fake.adapter);
+        store.initialize();
+        try {
+            expect(await store.testRemoteConnection('http://127.0.0.1:9000', 'draft')).toMatchObject({ ok: true });
+            expect(fake.transcriptionSettings.remote.baseUrl).toBe('http://127.0.0.1:8000');
+            expect(fake.remoteConnectionStatus.hasApiKey).toBe(false);
+            expect(fake.remoteConnectionStatus.baseUrl).toBe('http://127.0.0.1:8000');
+        } finally { store.dispose(); }
+    });
+
     it('ignores confirmation that arrives after the workspace was replaced', async () => {
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const confirmation = createDeferred<SessionDetails>();

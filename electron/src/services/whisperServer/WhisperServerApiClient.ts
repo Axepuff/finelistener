@@ -3,12 +3,18 @@ import { Blob } from 'buffer';
 import { Agent, FormData, fetch as undiciFetch } from 'undici';
 import type { RequestInit as UndiciRequestInit } from 'undici';
 import type { TranscribeOpts } from '../../types/transcription';
-import { parseVerboseJson, type StructuredTranscriptionResult, type WhisperVerboseResponse } from './utils';
+import { parseStrictVerboseJson, parseVerboseJson, type StructuredTranscriptionResult, type WhisperVerboseResponse } from './utils';
 
-interface InferencePayload {
+export interface InferencePayload {
     audioBuffer: Uint8Array<ArrayBuffer>;
     fileName: string;
     options: TranscribeOpts;
+}
+
+export interface WhisperServerApiClientOptions {
+    apiKey?: string;
+    getApiKey?: () => string | undefined | Promise<string | undefined>;
+    strictResponse?: boolean;
 }
 
 export type InferenceResponse =
@@ -44,9 +50,15 @@ const fetchWithTimeout = async (url: string, init: UndiciRequestInit = {}, timeo
 
 export class WhisperServerApiClient {
     private readonly baseUrl: string;
+    private readonly apiKey?: string;
+    private readonly getApiKey?: () => string | undefined | Promise<string | undefined>;
+    private readonly strictResponse: boolean;
 
-    constructor(baseUrl: string) {
+    constructor(baseUrl: string, options: WhisperServerApiClientOptions = {}) {
         this.baseUrl = baseUrl;
+        this.apiKey = options.apiKey;
+        this.getApiKey = options.getApiKey;
+        this.strictResponse = options.strictResponse === true;
     }
 
     public async health(timeoutMs = 2000): Promise<boolean> {
@@ -84,6 +96,7 @@ export class WhisperServerApiClient {
     }
 
     public async inference(payload: InferencePayload, signal?: AbortSignal): Promise<InferenceResponse> {
+        const apiKey = this.getApiKey ? await this.getApiKey() : this.apiKey;
         const form = new FormData();
         const fileBlob = new Blob([payload.audioBuffer]);
 
@@ -102,6 +115,7 @@ export class WhisperServerApiClient {
         const response = await undiciFetch(`${this.baseUrl}/inference`, {
             method: 'POST',
             body: form,
+            headers: apiKey ? { authorization: `Bearer ${apiKey}` } : undefined,
             signal,
             dispatcher: whisperDispatcher,
         } satisfies UndiciRequestInit);
@@ -117,20 +131,30 @@ export class WhisperServerApiClient {
             };
         }
 
-        const contentType = response.headers.get('content-type') ?? '';
+        const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+
+        if (this.strictResponse && !contentType.includes('application/json')) {
+            throw new Error('Remote whisper server returned a non-JSON transcript response');
+        }
 
         if (contentType.includes('application/json')) {
-            const payloadJson = (await response.json()) as WhisperVerboseResponse;
+            const payloadJson: unknown = await response.json();
+
+            if (this.strictResponse) {
+                return { ok: true, ...parseStrictVerboseJson(payloadJson) };
+            }
+
+            const localPayload = payloadJson as WhisperVerboseResponse;
 
             // The pinned server also reports invalid WAV input as HTTP 200 with an error object.
             if (process.platform === 'win32') {
-                if (payloadJson.error) {
-                    const input = /failed to read|conversion failed|missing|no 'file'/iu.test(payloadJson.error);
-                    return { ok: false, status: input ? 400 : 500, statusText: 'Inference failed', errorText: payloadJson.error };
+                if (localPayload.error) {
+                    const input = /failed to read|conversion failed|missing|no 'file'/iu.test(localPayload.error);
+                    return { ok: false, status: input ? 400 : 500, statusText: 'Inference failed', errorText: localPayload.error };
                 }
-                if (typeof payloadJson.text !== 'string') throw new Error('Whisper returned an invalid transcript');
+                if (typeof localPayload.text !== 'string') throw new Error('Whisper returned an invalid transcript');
             }
-            return { ok: true, ...parseVerboseJson(payloadJson) };
+            return { ok: true, ...parseVerboseJson(localPayload) };
         }
 
         return {

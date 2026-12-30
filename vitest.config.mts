@@ -1,11 +1,14 @@
-import path from 'path';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
     resolve: {
         alias: {
-            '@~': path.resolve(__dirname, 'renderer/src/features'),
-            renderer: path.resolve(__dirname, 'renderer'),
+            '@~': path.resolve(configDir, 'renderer/src/features'),
+            renderer: path.resolve(configDir, 'renderer'),
         },
     },
     test: {

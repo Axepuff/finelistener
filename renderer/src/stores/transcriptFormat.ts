@@ -1,4 +1,5 @@
 import type { SessionTranscriptSegmentV1, SessionTranscriptV1 } from 'electron/src/types/sessions';
+import type { StructuredTranscriptionResult } from 'electron/src/types/transcription';
 import { escapeHtml, formatSecondsReadable } from 'renderer/src/shared/lib';
 import type { DeepReadonly } from './types';
 
@@ -95,6 +96,30 @@ export const parseTranscript = (
     }
 
     return { version: 1, segments };
+};
+
+export const structuredResultToTranscript = (
+    result: StructuredTranscriptionResult,
+    offsetSeconds = 0,
+): SessionTranscriptV1 => {
+    const safeOffset = Number.isFinite(offsetSeconds) && offsetSeconds > 0 ? offsetSeconds : 0;
+    if (result.segments?.length) {
+        return {
+            version: 1,
+            segments: result.segments.map((segment) => ({
+                ...segment,
+                startSec: segment.startSec + safeOffset,
+                endSec: segment.endSec === null ? null : segment.endSec + safeOffset,
+                words: segment.words?.map((word) => ({
+                    ...word,
+                    startSec: word.startSec + safeOffset,
+                    endSec: word.endSec + safeOffset,
+                })),
+            })),
+        };
+    }
+
+    return parseTranscript(result.text, safeOffset);
 };
 
 export const formatTranscriptSourcePrefix = (segment: DeepReadonly<SessionTranscriptSegmentV1>): string => {
