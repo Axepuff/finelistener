@@ -123,7 +123,7 @@ describe('AppStore', () => {
             saving.resolve(finalizeResult(recorded));
             expect((await stop).ok).toBe(true);
             expect(store.workspace.activeSessionId).toBe(recorded.id);
-            expect(store.transcriptionControl.language).toBe('fr');
+            expect(store.transcriptionControl.activeRecognition.language).toBe('fr');
             expect(store.speakers.enabled).toBe(true);
             expect((await store.importAudio(new File([], 'audio.wav'))).ok).toBe(true);
             expect(adapter.importDroppedAudio).toHaveBeenCalledOnce();

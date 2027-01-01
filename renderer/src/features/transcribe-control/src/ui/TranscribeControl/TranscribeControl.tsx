@@ -27,17 +27,8 @@ const TranscribeControl: React.FC = observer(() => {
     const store = useAppStore();
     const control = store.transcriptionControl;
     const [isCustomModelImporting, setIsCustomModelImporting] = useState(false);
-    const {
-        activeLanguage: lang,
-        model,
-        useCustomModelFile,
-        customModelFile,
-        activeMaxContext: maxContext,
-        activeMaxLen: maxLen,
-        activeSplitOnWord: splitOnWord,
-        activeUseVad: useVad,
-        activeMicrophoneGateEnabled: microphoneGateEnabled,
-    } = control;
+    const { model, useCustomModelFile, customModelFile } = control;
+    const { language: lang, maxContext, maxLen, splitOnWord, useVad, microphoneGateEnabled } = control.activeRecognition;
 
     const appendLog = useCallback((message: string) => {
         store.activityLog.appendEvent(message);
@@ -130,7 +121,7 @@ const TranscribeControl: React.FC = observer(() => {
                     disabled={Boolean(store.transcriptionSettingsBlockReason)}
                     onChange={(value) => {
                         if (!value) return;
-                        updateSettings((draft) => draft.setActiveLanguage(value));
+                        updateSettings((draft) => draft.setActiveRecognition({ language: value }));
                     }}
                 />
 
@@ -230,15 +221,15 @@ const TranscribeControl: React.FC = observer(() => {
                 ) : null}
                 <TranscribeAdvancedSettings
                     maxContext={maxContext}
-                    onChangeMaxContext={(value) => updateSettings((draft) => draft.setActiveMaxContext(value))}
+                    onChangeMaxContext={(value) => updateSettings((draft) => draft.setActiveRecognition({ maxContext: value }))}
                     maxLen={maxLen}
-                    onChangeMaxLen={(value) => updateSettings((draft) => draft.setActiveMaxLen(value))}
+                    onChangeMaxLen={(value) => updateSettings((draft) => draft.setActiveRecognition({ maxLen: value }))}
                     splitOnWord={splitOnWord}
-                    onChangeSplitOnWord={(value) => updateSettings((draft) => draft.setActiveSplitOnWord(value))}
+                    onChangeSplitOnWord={(value) => updateSettings((draft) => draft.setActiveRecognition({ splitOnWord: value }))}
                     useVad={useVad}
-                    onChangeUseVad={(value) => updateSettings((draft) => draft.setActiveUseVad(value))}
+                    onChangeUseVad={(value) => updateSettings((draft) => draft.setActiveRecognition({ useVad: value }))}
                     microphoneGateEnabled={microphoneGateEnabled}
-                    onChangeMicrophoneGateEnabled={(value) => updateSettings((draft) => draft.setActiveMicrophoneGateEnabled(value))}
+                    onChangeMicrophoneGateEnabled={(value) => updateSettings((draft) => draft.setActiveRecognition({ microphoneGateEnabled: value }))}
                 />
                 <TranscriptionError />
             </Stack>

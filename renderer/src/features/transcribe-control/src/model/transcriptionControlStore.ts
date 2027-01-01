@@ -14,6 +14,15 @@ export interface CustomModelFile {
     fileName: string;
 }
 
+export interface RecognitionSettings {
+    language: string;
+    maxContext: number | null;
+    maxLen: number | null;
+    splitOnWord: boolean;
+    useVad: boolean;
+    microphoneGateEnabled: boolean;
+}
+
 export type TranscriptionStartPreparation =
     | { readonly status: 'ready'; readonly options: StartTranscriptionOptions }
     | { readonly status: 'failed'; readonly message: string };
@@ -53,22 +62,26 @@ export const isNonLocalHttpUrl = (value: string): boolean => {
 export class TranscriptionControlStore {
     private modeValue: TranscriptionMode = DEFAULT_TRANSCRIPTION_SETTINGS.mode;
     private apiTypeValue: TranscriptionApiType = DEFAULT_TRANSCRIPTION_SETTINGS.apiType;
-    private languageValue = DEFAULT_TRANSCRIPTION_SETTINGS.local.language;
+    private localRecognition: RecognitionSettings = {
+        language: DEFAULT_TRANSCRIPTION_SETTINGS.local.language,
+        maxContext: DEFAULT_TRANSCRIPTION_SETTINGS.local.maxContext,
+        maxLen: DEFAULT_TRANSCRIPTION_SETTINGS.local.maxLen,
+        splitOnWord: DEFAULT_TRANSCRIPTION_SETTINGS.local.splitOnWord,
+        useVad: DEFAULT_TRANSCRIPTION_SETTINGS.local.useVad,
+        microphoneGateEnabled: DEFAULT_TRANSCRIPTION_SETTINGS.local.microphoneGateEnabled,
+    };
+    private remoteRecognition: RecognitionSettings = {
+        language: DEFAULT_TRANSCRIPTION_SETTINGS.remote.language,
+        maxContext: DEFAULT_TRANSCRIPTION_SETTINGS.remote.maxContext,
+        maxLen: DEFAULT_TRANSCRIPTION_SETTINGS.remote.maxLen,
+        splitOnWord: DEFAULT_TRANSCRIPTION_SETTINGS.remote.splitOnWord,
+        useVad: DEFAULT_TRANSCRIPTION_SETTINGS.remote.useVad,
+        microphoneGateEnabled: DEFAULT_TRANSCRIPTION_SETTINGS.remote.microphoneGateEnabled,
+    };
     private modelValue: WhisperModelName = DEFAULT_TRANSCRIPTION_SETTINGS.local.model;
     private useCustomModelFileValue = DEFAULT_TRANSCRIPTION_SETTINGS.local.useCustomModelFile;
     private customModelFileValue: CustomModelFile | null = null;
-    private maxContextValue = DEFAULT_TRANSCRIPTION_SETTINGS.local.maxContext;
-    private maxLenValue = DEFAULT_TRANSCRIPTION_SETTINGS.local.maxLen;
-    private splitOnWordValue = DEFAULT_TRANSCRIPTION_SETTINGS.local.splitOnWord;
-    private useVadValue = DEFAULT_TRANSCRIPTION_SETTINGS.local.useVad;
-    private microphoneGateEnabledValue = DEFAULT_TRANSCRIPTION_SETTINGS.local.microphoneGateEnabled;
     private remoteBaseUrlValue = DEFAULT_TRANSCRIPTION_SETTINGS.remote.baseUrl;
-    private remoteLanguageValue = DEFAULT_TRANSCRIPTION_SETTINGS.remote.language;
-    private remoteMaxContextValue = DEFAULT_TRANSCRIPTION_SETTINGS.remote.maxContext;
-    private remoteMaxLenValue = DEFAULT_TRANSCRIPTION_SETTINGS.remote.maxLen;
-    private remoteSplitOnWordValue = DEFAULT_TRANSCRIPTION_SETTINGS.remote.splitOnWord;
-    private remoteUseVadValue = DEFAULT_TRANSCRIPTION_SETTINGS.remote.useVad;
-    private remoteMicrophoneGateEnabledValue = DEFAULT_TRANSCRIPTION_SETTINGS.remote.microphoneGateEnabled;
     private remoteConnectionStatusValue: RemoteConnectionStatus | null = null;
     private settingsRevisionValue = 0;
 
@@ -84,10 +97,6 @@ export class TranscriptionControlStore {
         return this.apiTypeValue;
     }
 
-    get language(): string {
-        return this.languageValue;
-    }
-
     get model(): WhisperModelName {
         return this.modelValue;
     }
@@ -100,52 +109,8 @@ export class TranscriptionControlStore {
         return this.customModelFileValue;
     }
 
-    get maxContext(): number | null {
-        return this.maxContextValue;
-    }
-
-    get maxLen(): number | null {
-        return this.maxLenValue;
-    }
-
-    get splitOnWord(): boolean {
-        return this.splitOnWordValue;
-    }
-
-    get useVad(): boolean {
-        return this.useVadValue;
-    }
-
-    get microphoneGateEnabled(): boolean {
-        return this.microphoneGateEnabledValue;
-    }
-
     get remoteBaseUrl(): string {
         return this.remoteBaseUrlValue;
-    }
-
-    get remoteLanguage(): string {
-        return this.remoteLanguageValue;
-    }
-
-    get remoteMaxContext(): number | null {
-        return this.remoteMaxContextValue;
-    }
-
-    get remoteMaxLen(): number | null {
-        return this.remoteMaxLenValue;
-    }
-
-    get remoteSplitOnWord(): boolean {
-        return this.remoteSplitOnWordValue;
-    }
-
-    get remoteUseVad(): boolean {
-        return this.remoteUseVadValue;
-    }
-
-    get remoteMicrophoneGateEnabled(): boolean {
-        return this.remoteMicrophoneGateEnabledValue;
     }
 
     get remoteConnectionStatus(): Readonly<RemoteConnectionStatus> | null {
@@ -156,28 +121,9 @@ export class TranscriptionControlStore {
         return this.settingsRevisionValue;
     }
 
-    get activeLanguage(): string {
-        return this.modeValue === 'remote' ? this.remoteLanguageValue : this.languageValue;
-    }
-
-    get activeMaxContext(): number | null {
-        return this.modeValue === 'remote' ? this.remoteMaxContextValue : this.maxContextValue;
-    }
-
-    get activeMaxLen(): number | null {
-        return this.modeValue === 'remote' ? this.remoteMaxLenValue : this.maxLenValue;
-    }
-
-    get activeSplitOnWord(): boolean {
-        return this.modeValue === 'remote' ? this.remoteSplitOnWordValue : this.splitOnWordValue;
-    }
-
-    get activeUseVad(): boolean {
-        return this.modeValue === 'remote' ? this.remoteUseVadValue : this.useVadValue;
-    }
-
-    get activeMicrophoneGateEnabled(): boolean {
-        return this.modeValue === 'remote' ? this.remoteMicrophoneGateEnabledValue : this.microphoneGateEnabledValue;
+    /** Recognition settings for the current mode; Local and Remote stay independent. */
+    get activeRecognition(): Readonly<RecognitionSettings> {
+        return this.modeValue === 'remote' ? this.remoteRecognition : this.localRecognition;
     }
 
     get settings(): TranscriptionSettings {
@@ -185,24 +131,14 @@ export class TranscriptionControlStore {
             mode: this.modeValue,
             apiType: this.apiTypeValue,
             local: {
-                language: this.languageValue,
+                ...this.localRecognition,
                 model: this.modelValue,
                 useCustomModelFile: this.useCustomModelFileValue,
                 customModelFilePath: this.customModelFileValue?.path ?? null,
-                maxContext: this.maxContextValue,
-                maxLen: this.maxLenValue,
-                splitOnWord: this.splitOnWordValue,
-                useVad: this.useVadValue,
-                microphoneGateEnabled: this.microphoneGateEnabledValue,
             },
             remote: {
                 baseUrl: this.remoteBaseUrlValue,
-                language: this.remoteLanguageValue,
-                maxContext: this.remoteMaxContextValue,
-                maxLen: this.remoteMaxLenValue,
-                splitOnWord: this.remoteSplitOnWordValue,
-                useVad: this.remoteUseVadValue,
-                microphoneGateEnabled: this.remoteMicrophoneGateEnabledValue,
+                ...this.remoteRecognition,
             },
         };
     }
@@ -210,7 +146,22 @@ export class TranscriptionControlStore {
     applySettings(settings: TranscriptionSettings): void {
         this.modeValue = settings.mode;
         this.apiTypeValue = settings.apiType;
-        this.languageValue = settings.local.language;
+        this.localRecognition = {
+            language: settings.local.language,
+            maxContext: settings.local.maxContext,
+            maxLen: settings.local.maxLen,
+            splitOnWord: settings.local.splitOnWord,
+            useVad: settings.local.useVad,
+            microphoneGateEnabled: settings.local.microphoneGateEnabled,
+        };
+        this.remoteRecognition = {
+            language: settings.remote.language,
+            maxContext: settings.remote.maxContext,
+            maxLen: settings.remote.maxLen,
+            splitOnWord: settings.remote.splitOnWord,
+            useVad: settings.remote.useVad,
+            microphoneGateEnabled: settings.remote.microphoneGateEnabled,
+        };
         this.modelValue = settings.local.model;
         this.useCustomModelFileValue = settings.local.useCustomModelFile;
         const customModelPath = settings.local.customModelFilePath;
@@ -222,18 +173,7 @@ export class TranscriptionControlStore {
             path: customModelPath,
             fileName: customModelFileName ?? customModelPath,
         } : null;
-        this.maxContextValue = settings.local.maxContext;
-        this.maxLenValue = settings.local.maxLen;
-        this.splitOnWordValue = settings.local.splitOnWord;
-        this.useVadValue = settings.local.useVad;
-        this.microphoneGateEnabledValue = settings.local.microphoneGateEnabled;
         this.remoteBaseUrlValue = settings.remote.baseUrl;
-        this.remoteLanguageValue = settings.remote.language;
-        this.remoteMaxContextValue = settings.remote.maxContext;
-        this.remoteMaxLenValue = settings.remote.maxLen;
-        this.remoteSplitOnWordValue = settings.remote.splitOnWord;
-        this.remoteUseVadValue = settings.remote.useVad;
-        this.remoteMicrophoneGateEnabledValue = settings.remote.microphoneGateEnabled;
     }
 
     setMode(mode: TranscriptionMode): void {
@@ -246,15 +186,21 @@ export class TranscriptionControlStore {
         this.apiTypeValue = apiType;
     }
 
-    setLanguage(language: string): void {
+    setActiveRecognition(patch: Partial<RecognitionSettings>): void {
         this.settingsRevisionValue += 1;
-        this.languageValue = language;
+        Object.assign(this.modeValue === 'remote' ? this.remoteRecognition : this.localRecognition, patch);
     }
 
-    setActiveLanguage(language: string): void {
-        this.settingsRevisionValue += 1;
-        if (this.modeValue === 'remote') this.remoteLanguageValue = language;
-        else this.languageValue = language;
+    setLanguage(language: string): void {
+        this.setActiveRecognition({ language });
+    }
+
+    setMaxLen(maxLen: number | null): void {
+        this.setActiveRecognition({ maxLen });
+    }
+
+    setMicrophoneGateEnabled(enabled: boolean): void {
+        this.setActiveRecognition({ microphoneGateEnabled: enabled });
     }
 
     setModel(model: WhisperModelName): void {
@@ -272,94 +218,9 @@ export class TranscriptionControlStore {
         this.customModelFileValue = customModelFile;
     }
 
-    setMaxContext(maxContext: number | null): void {
-        this.settingsRevisionValue += 1;
-        this.maxContextValue = maxContext;
-    }
-
-    setActiveMaxContext(maxContext: number | null): void {
-        this.settingsRevisionValue += 1;
-        if (this.modeValue === 'remote') this.remoteMaxContextValue = maxContext;
-        else this.maxContextValue = maxContext;
-    }
-
-    setMaxLen(maxLen: number | null): void {
-        this.settingsRevisionValue += 1;
-        this.maxLenValue = maxLen;
-    }
-
-    setActiveMaxLen(maxLen: number | null): void {
-        this.settingsRevisionValue += 1;
-        if (this.modeValue === 'remote') this.remoteMaxLenValue = maxLen;
-        else this.maxLenValue = maxLen;
-    }
-
-    setSplitOnWord(splitOnWord: boolean): void {
-        this.settingsRevisionValue += 1;
-        this.splitOnWordValue = splitOnWord;
-    }
-
-    setActiveSplitOnWord(splitOnWord: boolean): void {
-        this.settingsRevisionValue += 1;
-        if (this.modeValue === 'remote') this.remoteSplitOnWordValue = splitOnWord;
-        else this.splitOnWordValue = splitOnWord;
-    }
-
-    setUseVad(useVad: boolean): void {
-        this.settingsRevisionValue += 1;
-        this.useVadValue = useVad;
-    }
-
-    setActiveUseVad(useVad: boolean): void {
-        this.settingsRevisionValue += 1;
-        if (this.modeValue === 'remote') this.remoteUseVadValue = useVad;
-        else this.useVadValue = useVad;
-    }
-
-    setMicrophoneGateEnabled(enabled: boolean): void {
-        this.settingsRevisionValue += 1;
-        this.microphoneGateEnabledValue = enabled;
-    }
-
-    setActiveMicrophoneGateEnabled(enabled: boolean): void {
-        this.settingsRevisionValue += 1;
-        if (this.modeValue === 'remote') this.remoteMicrophoneGateEnabledValue = enabled;
-        else this.microphoneGateEnabledValue = enabled;
-    }
-
     setRemoteBaseUrl(baseUrl: string): void {
         this.settingsRevisionValue += 1;
         this.remoteBaseUrlValue = baseUrl;
-    }
-
-    setRemoteLanguage(language: string): void {
-        this.settingsRevisionValue += 1;
-        this.remoteLanguageValue = language;
-    }
-
-    setRemoteMaxContext(maxContext: number | null): void {
-        this.settingsRevisionValue += 1;
-        this.remoteMaxContextValue = maxContext;
-    }
-
-    setRemoteMaxLen(maxLen: number | null): void {
-        this.settingsRevisionValue += 1;
-        this.remoteMaxLenValue = maxLen;
-    }
-
-    setRemoteSplitOnWord(splitOnWord: boolean): void {
-        this.settingsRevisionValue += 1;
-        this.remoteSplitOnWordValue = splitOnWord;
-    }
-
-    setRemoteUseVad(useVad: boolean): void {
-        this.settingsRevisionValue += 1;
-        this.remoteUseVadValue = useVad;
-    }
-
-    setRemoteMicrophoneGateEnabled(enabled: boolean): void {
-        this.settingsRevisionValue += 1;
-        this.remoteMicrophoneGateEnabledValue = enabled;
     }
 
     setRemoteConnectionStatus(status: RemoteConnectionStatus | null): void {
@@ -375,12 +236,12 @@ export class TranscriptionControlStore {
                 status: 'ready',
                 options: {
                     mode: 'remote',
-                    language: this.remoteLanguageValue,
-                    maxContext: this.remoteMaxContextValue ?? undefined,
-                    maxLen: this.remoteMaxLenValue ?? undefined,
-                    splitOnWord: this.remoteSplitOnWordValue,
-                    useVad: this.remoteUseVadValue,
-                    microphoneGateEnabled: this.remoteMicrophoneGateEnabledValue,
+                    language: this.remoteRecognition.language,
+                    maxContext: this.remoteRecognition.maxContext ?? undefined,
+                    maxLen: this.remoteRecognition.maxLen ?? undefined,
+                    splitOnWord: this.remoteRecognition.splitOnWord,
+                    useVad: this.remoteRecognition.useVad,
+                    microphoneGateEnabled: this.remoteRecognition.microphoneGateEnabled,
                 },
             };
         }
@@ -400,14 +261,14 @@ export class TranscriptionControlStore {
             status: 'ready',
             options: {
                 mode: 'local',
-                language: this.languageValue,
+                language: this.localRecognition.language,
                 model,
                 modelPath: this.useCustomModelFileValue ? this.customModelFileValue?.path : undefined,
-                maxContext: this.maxContextValue ?? undefined,
-                maxLen: this.maxLenValue ?? undefined,
-                splitOnWord: this.splitOnWordValue,
-                useVad: this.useVadValue,
-                microphoneGateEnabled: this.microphoneGateEnabledValue,
+                maxContext: this.localRecognition.maxContext ?? undefined,
+                maxLen: this.localRecognition.maxLen ?? undefined,
+                splitOnWord: this.localRecognition.splitOnWord,
+                useVad: this.localRecognition.useVad,
+                microphoneGateEnabled: this.localRecognition.microphoneGateEnabled,
             },
         };
     }

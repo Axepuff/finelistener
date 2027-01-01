@@ -13,6 +13,18 @@ describe('isNonLocalHttpUrl', () => {
 });
 
 describe('TranscriptionControlStore', () => {
+    it('keeps Local and Remote recognition settings independent', () => {
+        const store = new TranscriptionControlStore();
+        store.setActiveRecognition({ language: 'en', maxLen: 64 });
+        store.setMode('remote');
+        expect(store.activeRecognition.language).toBe('ru');
+        store.setActiveRecognition({ language: 'fr' });
+        store.setMode('local');
+        expect(store.activeRecognition.language).toBe('en');
+        expect(store.activeRecognition.maxLen).toBe(64);
+        expect(store.settings.remote.language).toBe('fr');
+    });
+
     it('prepares downloaded and custom models with their configured options', () => {
         const store = new TranscriptionControlStore();
         expect(store.requestStart(true)).toMatchObject({ status: 'ready', options: { microphoneGateEnabled: true } });

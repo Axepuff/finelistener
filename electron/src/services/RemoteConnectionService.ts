@@ -55,22 +55,17 @@ export class RemoteConnectionService {
         const store = this.getStore();
         const previousBaseUrl = store.get('baseUrl');
 
-        if (input.apiKey === '') {
-            store.delete('encryptedApiKey');
-            store.set('baseUrl', input.baseUrl);
-        } else if (input.apiKey) {
-            if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error(SECURE_STORAGE_UNAVAILABLE_MESSAGE);
+        const hasKey = input.apiKey !== undefined && input.apiKey !== '';
+        if (hasKey && !await safeStorage.isAsyncEncryptionAvailable()) throw new Error(SECURE_STORAGE_UNAVAILABLE_MESSAGE);
+        if (hasKey) {
             // electron-store persists JSON values; keep the encrypted bytes as base64.
-            const encrypted = await safeStorage.encryptStringAsync(input.apiKey);
-            store.set('baseUrl', input.baseUrl);
+            const encrypted = await safeStorage.encryptStringAsync(input.apiKey!);
             store.set('encryptedApiKey', encrypted.toString('base64'));
-        } else if (previousBaseUrl !== input.baseUrl) {
+        } else if (input.apiKey === '' || previousBaseUrl !== input.baseUrl) {
             // A key is bound to its server and must never be sent to a different URL.
             store.delete('encryptedApiKey');
-            store.set('baseUrl', input.baseUrl);
-        } else {
-            store.set('baseUrl', input.baseUrl);
         }
+        store.set('baseUrl', input.baseUrl);
         return this.getStatus(input.baseUrl);
     }
 

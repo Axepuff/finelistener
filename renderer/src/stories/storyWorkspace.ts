@@ -11,7 +11,7 @@ import { createFakeRendererAdapter } from '../stores/testing/fakeRendererAdapter
 import { createStoryAudio } from './storyAudio';
 import { createStorySummary, type SummaryScenario } from './storySummary';
 
-export type WorkspaceScenario = 'settings-recording-error' | 'settings-recording-silence' | 'settings-recording' | 'settings-models' | 'settings-downloading' | 'settings-failed' | 'empty' | 'ready' | 'hour-recording' | 'transcript' | 'speakers' | 'long-transcript' | 'transcribing' | 'error' | 'recording-ready' | 'recording' | 'recording-error' | 'recording-start-error'
+export type WorkspaceScenario = 'settings-recording-error' | 'settings-recording-silence' | 'settings-recording' | 'settings-models' | 'settings-downloading' | 'settings-failed' | 'settings-remote-transcribing' | 'settings-remote-failed' | 'empty' | 'ready' | 'hour-recording' | 'transcript' | 'speakers' | 'long-transcript' | 'transcribing' | 'error' | 'recording-ready' | 'recording' | 'recording-error' | 'recording-start-error'
     | SummaryScenario
     | 'nemotron' | 'nemotron-reading' | 'nemotron-downloading' | 'nemotron-analyzing' | 'nemotron-error'
     | 'sessions' | 'sessions-empty' | 'sessions-recovery' | 'sessions-recovery-error' | 'sessions-transcribing' | 'sessions-speaker-edit';
@@ -298,8 +298,8 @@ export const createStoryWorkspace = async (scenario: WorkspaceScenario): Promise
             },
         } : {}),
         transcribe: (_path, options) => {
-            if (scenario === 'error') return Promise.reject(new Error('Demo transcription failure'));
-            if (scenario !== 'transcribing' && scenario !== 'sessions-transcribing') {
+            if (scenario === 'error' || scenario === 'settings-remote-failed') return Promise.reject(new Error('Demo transcription failure'));
+            if (scenario !== 'transcribing' && scenario !== 'sessions-transcribing' && scenario !== 'settings-remote-transcribing') {
                 session = { ...session, updatedAt: session.updatedAt + 60_000, transcription: { language: options.language }, hasTranscript: true, transcript: structuredClone(transcript) };
                 sessions = [session];
                 return Promise.resolve(transcriptSource);
@@ -336,6 +336,12 @@ export const createStoryWorkspace = async (scenario: WorkspaceScenario): Promise
     if (scenario === 'transcribing' || scenario === 'sessions-transcribing' || scenario === 'error') {
         const run = store.startTranscription({ language: 'en', model: 'base', splitOnWord: true, useVad: true });
         if (scenario === 'error') await run;
+        else void run.catch((error: unknown) => { console.error('Story transcription setup failed', error); });
+    }
+    if (scenario === 'settings-remote-transcribing' || scenario === 'settings-remote-failed') {
+        store.transcriptionControl.setMode('remote');
+        const run = store.startTranscription({ mode: 'remote', language: 'en', model: 'base', splitOnWord: true, useVad: true });
+        if (scenario === 'settings-remote-failed') await run;
         else void run.catch((error: unknown) => { console.error('Story transcription setup failed', error); });
     }
     if (scenario === 'recording' || scenario === 'settings-recording' || scenario === 'recording-error') {
