@@ -38,7 +38,7 @@
         ".storybook",
         "renderer/src",
         "tsconfig.main.json",
-        "vite.config.mts",
+        "vite.config.ts",
         "vite.config.*.ts"
     ]
 }

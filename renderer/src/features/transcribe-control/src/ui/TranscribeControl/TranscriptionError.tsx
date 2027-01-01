@@ -7,6 +7,7 @@ import { InlineAlert } from 'renderer/src/shared/InlineAlert';
 export const TranscriptionError: React.FC = observer(() => {
     const store = useAppStore();
     const { transcription } = store;
+    const control = store.transcriptionControl;
     const alertRef = useRef<HTMLDivElement>(null);
     const showError = transcription.isIncomplete || transcription.runOutcome === 'error';
     useEffect(() => {
@@ -15,11 +16,36 @@ export const TranscriptionError: React.FC = observer(() => {
     const [confirmRetrySpeakers, setConfirmRetrySpeakers] = useState<{
         sessionId: string | null;
         speakers: object;
+        useLocalFallback: boolean;
     } | null>(null);
-    const handleRetry = async (replaceSpeakerLabels = false) => {
+    const handleRetry = async (replaceSpeakerLabels = false, useLocalFallback = false) => {
+        if (useLocalFallback) {
+            const result = await store.useLocalFallback(replaceSpeakerLabels);
+            if (!result.ok) store.activityLog.appendEvent(result.message);
+            return;
+        }
         const result = transcription.isIncomplete ? await store.retryIncompleteTranscription(replaceSpeakerLabels) : await store.requestTranscriptionStart(replaceSpeakerLabels);
         if (!result.ok) store.activityLog.appendEvent(result.message);
     };
+    const hasLocalModel = control.useCustomModelFile ?
+        Boolean(control.customModelFile?.path) : store.whisperModels.isDownloaded(control.model);
+    const showLocalFallback = transcription.runMode === 'remote' && hasLocalModel;
+    const retryButton = (useLocalFallback = false) => <Button
+        size="compact-sm"
+        variant={useLocalFallback ? 'default' : 'light'}
+        disabled={store.operations.isBusy}
+        title={store.operationBlockReason}
+        aria-description={store.operationBlockReason}
+        onClick={() => {
+            if (transcription.savedTranscript?.speakers) setConfirmRetrySpeakers({
+                sessionId: store.workspace.activeSessionId,
+                speakers: transcription.savedTranscript.speakers,
+                useLocalFallback,
+            });
+            else void handleRetry(false, useLocalFallback);
+        }}>
+        {useLocalFallback ? 'Use Local and retry' : transcription.isIncomplete && !transcription.allSourcesFailed ? 'Retry remaining sources' : 'Retry'}
+    </Button>;
 
     if (!showError) return null;
 
@@ -35,23 +61,12 @@ export const TranscriptionError: React.FC = observer(() => {
                             {source.source === 'system' ? 'System audio' : 'Microphone'}: {source.status === 'completed' ? 'Saved' : source.status === 'failed' ? 'Failed' : 'Not transcribed'}
                         </Text>)}
                     </Stack>
-                    <Button size="compact-sm" variant="light" disabled={store.operations.isBusy} title={store.operationBlockReason} aria-description={store.operationBlockReason} onClick={() => {
-                        if (transcription.savedTranscript?.speakers) setConfirmRetrySpeakers({
-                            sessionId: store.workspace.activeSessionId,
-                            speakers: transcription.savedTranscript.speakers,
-                        });
-                        else void handleRetry();
-                    }}>
-                        {transcription.allSourcesFailed ? 'Retry' : 'Retry remaining sources'}
-                    </Button>
+                    <Group gap={8}>{retryButton()}{showLocalFallback ? retryButton(true) : null}</Group>
                 </Stack>
             </InlineAlert>
         ) : null}
         {transcription.runOutcome === 'error' && !transcription.isIncomplete ? (
-            <InlineAlert title="Transcription failed" actions={<Button size="compact-sm" disabled={store.operations.isBusy} title={store.operationBlockReason} aria-description={store.operationBlockReason} onClick={() => {
-                if (transcription.savedTranscript?.speakers) setConfirmRetrySpeakers({ sessionId: store.workspace.activeSessionId, speakers: transcription.savedTranscript.speakers });
-                else void handleRetry();
-            }}>Retry</Button>}>
+            <InlineAlert title="Transcription failed" actions={<Group gap={8}>{retryButton()}{showLocalFallback ? retryButton(true) : null}</Group>}>
                 {transcription.runErrorMessage}
                 {transcription.previousTranscriptKept ? <Text size="xs">The previous transcript is kept.</Text> : null}
             </InlineAlert>
@@ -65,7 +80,7 @@ export const TranscriptionError: React.FC = observer(() => {
                         const isCurrent = confirmRetrySpeakers?.sessionId === store.workspace.activeSessionId
                             && confirmRetrySpeakers.speakers === transcription.savedTranscript?.speakers;
                         setConfirmRetrySpeakers(null);
-                        if (isCurrent) void handleRetry(true);
+                        if (isCurrent) void handleRetry(true, confirmRetrySpeakers?.useLocalFallback ?? false);
                         else store.activityLog.appendEvent('Speaker labels changed. Review the transcript before retrying.');
                     }}>Retry and replace</Button>
                 </Group>

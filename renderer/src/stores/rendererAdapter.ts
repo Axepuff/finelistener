@@ -12,7 +12,7 @@ import type { ScreenRecordingPermissionStatus } from 'electron/src/services/capt
 import type { SessionAudioMode, SessionDetails, SessionListItem, SessionRawSpan, SessionSpeakerAssignment, SessionWaveformPeaks, SummaryGenerationResult, SummaryProgressEvent } from 'electron/src/types/sessions';
 import type { SummaryModelStatus } from 'electron/src/types/summaryModel';
 import type { RecordingSummaryOptions } from 'electron/src/types/summaryOptions';
-import type { AnalyzeSpeakersOptions, SpeakerAnalysisProgressEvent, SpeakerAssetStatus, TranscribeOpts, SessionTranscribeOpts, TranscriptionTextEvent, TranscriptionProgressEvent } from 'electron/src/types/transcription';
+import type { AnalyzeSpeakersOptions, SpeakerAnalysisProgressEvent, SpeakerAssetStatus, TranscribeOpts, SessionTranscribeOpts, TranscriptionTextEvent, TranscriptionProgressEvent, TranscriptionSettings, RemoteConnectionInput, RemoteConnectionStatus, RemoteConnectionTestResult, TranscribeResult } from 'electron/src/types/transcription';
 import type { UiPreferenceKey, UiPreferenceValueMap } from 'electron/src/types/uiPreferences';
 import type { WhisperModelDownloadProgress, WhisperModelInfo, WhisperModelName } from 'electron/src/types/whisper';
 
@@ -43,9 +43,13 @@ export interface RendererAdapter {
     assignSpeaker: (sessionId: string, span: SessionRawSpan | SessionSpeakerAssignment, speakerId: string | null) => Promise<SessionDetails>;
     mergeSpeakers: (sessionId: string, sourceId: string | null, targetId: string | null) => Promise<SessionDetails>;
     revealSessionFolder: (sessionId: string) => Promise<boolean>;
-    transcribe: (audioPath: string, options: TranscribeOpts) => Promise<string>;
+    transcribe: (audioPath: string, options: TranscribeOpts) => Promise<TranscribeResult>;
     transcribeSession: (sessionId: string, options: SessionTranscribeOpts) => Promise<SessionDetails>;
     stopTranscription: () => Promise<boolean>;
+    saveTranscriptionSettings: (settings: TranscriptionSettings) => Promise<TranscriptionSettings>;
+    getRemoteConnectionStatus: () => Promise<RemoteConnectionStatus>;
+    saveRemoteConnection: (input: RemoteConnectionInput) => Promise<RemoteConnectionStatus>;
+    testRemoteConnection: (input: RemoteConnectionInput, settings: TranscriptionSettings) => Promise<RemoteConnectionTestResult>;
     saveText: (content: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
     startSystemRecording: (options?: RecordingStartOptions) => Promise<StartRecordingResult>;
     stopSystemRecording: () => Promise<FinalizeRecordingResult>;
@@ -118,6 +122,10 @@ export const createPreloadAdapter = (api?: Window['api']): RendererAdapter | nul
         transcribe: (audioPath, options) => api.transcribeStream(audioPath, options),
         transcribeSession: (sessionId, options) => api.transcribeSession(sessionId, options),
         stopTranscription: () => api.stopTranscription(),
+        saveTranscriptionSettings: (settings) => api.saveTranscriptionSettings(settings),
+        getRemoteConnectionStatus: () => api.getRemoteConnectionStatus(),
+        saveRemoteConnection: (input) => api.saveRemoteConnection(input),
+        testRemoteConnection: (input, settings) => api.testRemoteConnection(input, settings),
         saveText: (content) => api.saveText(content),
         startSystemRecording: (options) => api.startSystemRecording(options),
         stopSystemRecording: () => api.stopSystemRecording(),

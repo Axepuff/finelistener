@@ -23,3 +23,4 @@ export const RemainingTime: React.FC<Props> = observer(({ estimate, showStart })
         {remaining}
     </Text>;
 });
+

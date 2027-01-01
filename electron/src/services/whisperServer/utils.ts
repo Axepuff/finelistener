@@ -1,4 +1,7 @@
 import type { SessionTranscriptSegmentV1, SessionRecognitionWord } from '../../types/sessions';
+import type { StructuredTranscriptionResult } from '../../types/transcription';
+
+export type { StructuredTranscriptionResult } from '../../types/transcription';
 
 type WhisperVerboseWord = {
     text?: string;
@@ -20,11 +23,6 @@ export type WhisperVerboseResponse = {
     segments?: WhisperVerboseSegment[];
     error?: string;
 };
-
-export interface StructuredTranscriptionResult {
-    text: string;
-    segments?: SessionTranscriptSegmentV1[];
-}
 
 const WORD_PATTERN = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
 
@@ -75,6 +73,47 @@ export const parseVerboseJson = (payload: WhisperVerboseResponse): StructuredTra
     });
     return { text, segments };
 };
+
+const invalidRemoteResponse = () => new Error('Remote whisper server returned an invalid verbose JSON response');
+
+// Remote servers are external integration boundaries: do not silently invent timestamps.
+export const parseStrictVerboseJson = (value: unknown): StructuredTranscriptionResult => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalidRemoteResponse();
+    const payload = value as Record<string, unknown>;
+    if (typeof payload.text !== 'string' || !Array.isArray(payload.segments)) throw invalidRemoteResponse();
+    if (payload.error !== undefined) throw invalidRemoteResponse();
+
+    let hasSpeech = payload.text.trim().length > 0;
+    let previousStart: number | null = null;
+    const segments = payload.segments.map((segment: unknown): WhisperVerboseSegment => {
+        if (typeof segment !== 'object' || segment === null || Array.isArray(segment)) throw invalidRemoteResponse();
+        const item = segment as Record<string, unknown>;
+        if (typeof item.text !== 'string' || typeof item.start !== 'number' || typeof item.end !== 'number'
+            || !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start) {
+            throw invalidRemoteResponse();
+        }
+        if (previousStart !== null && item.start < previousStart) throw invalidRemoteResponse();
+        previousStart = item.start;
+        if (item.words !== undefined) {
+            if (!Array.isArray(item.words) || item.words.some((word) => typeof word !== 'object' || word === null || Array.isArray(word))) {
+                throw invalidRemoteResponse();
+            }
+        }
+        if (item.text.trim()) hasSpeech = true;
+        return item;
+    });
+
+    if (hasSpeech && !segments.some((segment) => segment.text?.trim())) throw invalidRemoteResponse();
+    if (!hasSpeech) return { text: '', segments: [] };
+
+    const result = parseVerboseJson({ text: payload.text, segments });
+    if (!hasTimecodedSpeech(result.segments)) throw invalidRemoteResponse();
+    return { ...result, text: payload.text };
+};
+
+export const hasTimecodedSpeech = (segments: SessionTranscriptSegmentV1[] | undefined): boolean =>
+    segments?.some((segment) => segment.text.trim().length > 0 && Number.isFinite(segment.startSec)
+        && segment.endSec !== null && Number.isFinite(segment.endSec)) ?? false;
 
 export const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

@@ -71,6 +71,84 @@ export const CancelDownload: Story = {
         await expect(source.getByRole('button', { name: 'Transcribe' })).toBeEnabled();
     },
 };
+export const Remote: Story = {
+    play: async ({ canvas, canvasElement }) => {
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        const page = within(canvasElement.ownerDocument.body);
+        await expect(settings.getByRole('textbox', { name: 'Transcription mode' })).toHaveValue('Local');
+        await userEvent.click(settings.getByRole('textbox', { name: 'Transcription mode' }));
+        await userEvent.click(await page.findByRole('option', { name: 'Remote' }));
+        await expect(settings.getByRole('textbox', { name: 'Base URL' })).toBeVisible();
+        await expect(settings.getByText(/Audio leaves this computer/)).toBeVisible();
+        await userEvent.click(settings.getByRole('textbox', { name: 'Transcription mode' }));
+        await userEvent.click(await page.findByRole('option', { name: 'Local' }));
+        await expect(settings.queryByRole('textbox', { name: 'Base URL' })).not.toBeInTheDocument();
+    },
+};
+
+export const RemoteHttpWarning: Story = {
+    play: async ({ canvas, canvasElement }) => {
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        const page = within(canvasElement.ownerDocument.body);
+        await userEvent.click(settings.getByRole('textbox', { name: 'Transcription mode' }));
+        await userEvent.click(await page.findByRole('option', { name: 'Remote' }));
+        const baseUrl = settings.getByRole('textbox', { name: 'Base URL' });
+        await userEvent.clear(baseUrl);
+        await userEvent.type(baseUrl, 'http://192.168.1.10:8000');
+        await expect(settings.getByRole('alert', { name: 'Unencrypted HTTP' })).toBeVisible();
+        await userEvent.clear(baseUrl);
+        await userEvent.type(baseUrl, 'http://localhost:8000');
+        await expect(settings.queryByRole('alert', { name: 'Unencrypted HTTP' })).not.toBeInTheDocument();
+    },
+};
+
+export const RemoteInitial: Story = {
+    play: async ({ canvas, loaded }) => {
+        const { store } = loaded.workspace as StoryWorkspace;
+        await store.setTranscriptionMode('remote');
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        await expect(settings.getByRole('textbox', { name: 'Transcription mode' })).toHaveValue('Remote');
+        await expect(settings.getByRole('textbox', { name: 'Base URL' })).toBeVisible();
+        await expect(settings.getByText(/Audio leaves this computer/)).toBeVisible();
+        // Remote has no local model picker: the Local model radios must be gone.
+        await expect(settings.queryByRole('radio', { name: 'Base' })).not.toBeInTheDocument();
+        await expect(settings.queryByRole('radio', { name: 'Large' })).not.toBeInTheDocument();
+    },
+};
+
+export const RemoteProgress: Story = {
+    parameters: { scenario: 'settings-remote-transcribing' },
+    play: async ({ canvas }) => {
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        await expect(settings.getByText(/Elapsed \d{2}:\d{2}:\d{2}/)).toBeVisible();
+        await expect(settings.getByText('Uploading audio and waiting for the final result…')).toBeVisible();
+        await expect(settings.getByRole('progressbar', { name: 'Remote transcription progress' })).toBeVisible();
+        await expect(settings.getByRole('button', { name: 'Stop transcription' })).toBeEnabled();
+    },
+};
+
+export const RemoteCancel: Story = {
+    parameters: { scenario: 'settings-remote-transcribing' },
+    play: async ({ canvas, loaded }) => {
+        const { store } = loaded.workspace as StoryWorkspace;
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        await userEvent.click(settings.getByRole('button', { name: 'Stop transcription' }));
+        await waitFor(() => expect(store.transcription.runOutcome).toBe('stopped'));
+        await expect(settings.getByRole('heading', { name: 'Settings' })).toBeVisible();
+        await expect(settings.queryByRole('button', { name: 'Stop transcription' })).not.toBeInTheDocument();
+    },
+};
+
+export const RemoteFallback: Story = {
+    parameters: { scenario: 'settings-remote-failed' },
+    play: async ({ canvas }) => {
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        await expect(settings.getByRole('alert', { name: 'Transcription failed' })).toBeVisible();
+        await expect(settings.getByRole('button', { name: 'Retry' })).toBeVisible();
+        await expect(settings.getByRole('button', { name: 'Use Local and retry' })).toBeVisible();
+    },
+};
+
 export const Failed: Story = { parameters: { scenario: 'settings-failed' } };
 
 export const Downloading: Story = {

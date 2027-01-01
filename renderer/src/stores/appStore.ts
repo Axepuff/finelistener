@@ -1,11 +1,12 @@
 import type { SessionDetails, SessionRawSpan, SessionSpeakerAssignment } from 'electron/src/types/sessions';
 import { defaultRecordingSummaryOptions, isRecordingSummaryOptions, sameRecordingSummaryOptions, type RecordingSummaryOptions } from '../../../electron/src/types/summaryOptions';
 import { supportsSummaryDraft } from '../../../electron/src/types/summaryModel';
-import type { AnalyzeSpeakersOptions } from 'electron/src/types/transcription';
+import { DEFAULT_TRANSCRIPTION_SETTINGS, normalizeTranscriptionSettings } from '../../../electron/src/types/transcription';
+import type { AnalyzeSpeakersOptions, RemoteConnectionTestResult, TranscriptionMode } from 'electron/src/types/transcription';
 import type { UiPreferenceKey, UiPreferenceValueMap } from 'electron/src/types/uiPreferences';
 import type { WhisperModelName } from 'electron/src/types/whisper';
 import { configure, makeAutoObservable, runInAction } from 'mobx';
-import { TranscriptionControlStore } from 'renderer/src/features/transcribe-control';
+import { getRemoteBaseUrlError, TranscriptionControlStore } from 'renderer/src/features/transcribe-control';
 import { SystemAudioRecorderStore } from 'renderer/src/features/recorder/src/ui/SystemAudioRecorder/core/recordingStore';
 import {
     evaluateTranscriptionWorkflow,
@@ -74,6 +75,8 @@ export class AppStore {
     private transcriptionRequestId = 0;
 
     private transcriptionSettings: ActiveTranscriptionSettings | null = null;
+
+    private settingsActionPendingValue = false;
 
     private speakerStopCompletion: Promise<void> | null = null;
 
@@ -176,6 +179,21 @@ export class AppStore {
         if (this.operations.isBusy) return 'Wait for the current operation to finish.';
     }
 
+    get settingsActionPending(): boolean {
+        return this.settingsActionPendingValue;
+    }
+
+    get transcriptionSettingsBlockReason(): string | undefined {
+        if (this.settingsActionPendingValue) return 'Wait for the current settings save to finish.';
+        if (this.operations.kind === 'processing-recording') return this.operationBlockReason;
+        if (this.operations.isBusy && !this.recordingInProgress) return this.operationBlockReason;
+    }
+
+    get connectionSettingsBlockReason(): string | undefined {
+        if (this.recordingInProgress) return this.operationBlockReason;
+        return this.transcriptionSettingsBlockReason;
+    }
+
     get exportBlockReason(): string | undefined {
         if (this.recordingInProgress || this.operations.kind === 'transcribing' || this.operations.kind === 'analyzing-speakers') {
             return this.operationBlockReason;
@@ -227,6 +245,7 @@ export class AppStore {
 
         this.recording.initialize();
         this.recordingRecovery.initialize();
+        void this.hydrateTranscriptionSettings();
     }
 
     dispose(): void {
@@ -440,6 +459,7 @@ export class AppStore {
         }
 
         return this.startPreparedTranscription({
+            mode: run.settings.mode ?? 'local',
             language: run.settings.language,
             model: run.settings.model ?? 'base',
             modelPath: run.settings.modelPath,
@@ -449,6 +469,31 @@ export class AppStore {
             useVad: run.settings.useVad ?? false,
             microphoneGateEnabled: run.settings.microphoneGateEnabled ?? false,
         }, true, replaceSpeakerLabels);
+    }
+
+    async useLocalFallback(replaceSpeakerLabels = false): Promise<CommandResult> {
+        if (this.operationBlockReason) return commandFailure(this.operationBlockReason);
+
+        const control = this.transcriptionControl;
+        const isModelDownloaded = control.useCustomModelFile ?
+            Boolean(control.customModelFile?.path) : this.whisperModels.isDownloaded(control.model);
+        if (!isModelDownloaded) return commandFailure('Download or select a local model before using Local fallback.');
+
+        const incompleteRun = this.transcription.savedTranscript?.sourceRun;
+        if (incompleteRun?.status === 'incomplete' && this.transcription.savedTranscript?.speakers && !replaceSpeakerLabels) {
+            return commandFailure('Confirm replacing the existing speaker labels before retrying transcription.');
+        }
+
+        const switched = await this.setTranscriptionMode('local');
+        if (!switched.ok) return switched;
+
+        if (incompleteRun?.status === 'incomplete') {
+            const preparation = control.requestStart(isModelDownloaded);
+            if (preparation.status === 'failed') return commandFailure(preparation.message);
+            return this.startPreparedTranscription(preparation.options, true, replaceSpeakerLabels);
+        }
+
+        return this.requestTranscriptionStart(replaceSpeakerLabels);
     }
 
     async startTranscription(options: StartTranscriptionOptions, retryFailed = false, replaceSpeakerLabels = false): Promise<CommandResult> {
@@ -926,8 +971,128 @@ export class AppStore {
         return this.adapter?.getUiPreference(key) ?? Promise.resolve(null);
     }
 
+    updateTranscriptionSettingsDraft(update: (control: TranscriptionControlStore) => void): CommandResult {
+        const blockReason = this.transcriptionSettingsBlockReason;
+        if (blockReason) return commandFailure(blockReason);
+
+        runInAction(() => update(this.transcriptionControl));
+        return commandSuccess(undefined);
+    }
+
+    async updateTranscriptionSettings(update: (control: TranscriptionControlStore) => void): Promise<CommandResult> {
+        const previous = this.transcriptionControl.settings;
+        const draft = this.updateTranscriptionSettingsDraft(update);
+        if (!draft.ok) return draft;
+
+        return this.runSettingsAction(async () => {
+            try {
+                const saved = await this.adapter!.saveTranscriptionSettings(this.transcriptionControl.settings);
+                if (!this.disposed) runInAction(() => this.transcriptionControl.applySettings(saved));
+            } catch (error: unknown) {
+                if (!this.disposed) runInAction(() => this.transcriptionControl.applySettings(previous));
+                try {
+                    await this.adapter!.saveTranscriptionSettings(previous);
+                } catch (rollbackError: unknown) {
+                    console.error('Failed to roll back transcription settings', rollbackError);
+                }
+                throw error;
+            }
+        }, 'Could not save transcription settings.');
+    }
+
+    async setTranscriptionMode(mode: TranscriptionMode): Promise<CommandResult> {
+        const blockReason = this.connectionSettingsBlockReason;
+        if (blockReason) return commandFailure(blockReason);
+
+        return this.updateTranscriptionSettings((control) => control.setMode(mode));
+    }
+
+    async saveRemoteConnection(baseUrl: string, apiKey?: string): Promise<CommandResult> {
+        const blockReason = this.connectionSettingsBlockReason;
+        if (blockReason) return commandFailure(blockReason);
+        const urlError = getRemoteBaseUrlError(baseUrl);
+        if (urlError) return commandFailure(urlError);
+
+        const previous = this.transcriptionControl.settings;
+        const previousStatus = this.transcriptionControl.remoteConnectionStatus;
+        return this.runSettingsAction(async () => {
+            runInAction(() => this.transcriptionControl.setRemoteBaseUrl(baseUrl));
+            try {
+                // One main-process transaction persists the URL/key and settings,
+                // rolling both back if either write fails.
+                const status = await this.adapter!.saveRemoteConnection({
+                    baseUrl,
+                    ...(apiKey === undefined ? {} : { apiKey }),
+                });
+                if (!this.disposed) runInAction(() => this.transcriptionControl.setRemoteConnectionStatus(status));
+            } catch (error: unknown) {
+                if (!this.disposed) runInAction(() => {
+                    this.transcriptionControl.applySettings(previous);
+                    this.transcriptionControl.setRemoteConnectionStatus(previousStatus);
+                });
+                throw error;
+            }
+        }, 'Could not save the remote connection.');
+    }
+
+    async testRemoteConnection(baseUrl: string, apiKey?: string): Promise<CommandResult<RemoteConnectionTestResult>> {
+        const blockReason = this.connectionSettingsBlockReason;
+        if (blockReason) return commandFailure(blockReason);
+        const urlError = getRemoteBaseUrlError(baseUrl);
+        if (urlError) return commandFailure(urlError);
+
+        const settings = {
+            ...this.transcriptionControl.settings,
+            remote: { ...this.transcriptionControl.settings.remote, baseUrl },
+        };
+        return this.runSettingsAction(
+            () => this.adapter!.testRemoteConnection({
+                baseUrl,
+                ...(apiKey === undefined ? {} : { apiKey }),
+            }, settings),
+            'Could not test the remote connection.',
+        );
+    }
+
     async setUiPreference<K extends UiPreferenceKey>(key: K, value: UiPreferenceValueMap[K]): Promise<void> {
         await this.adapter?.setUiPreference(key, value);
+    }
+
+    private async hydrateTranscriptionSettings(): Promise<void> {
+        if (!this.adapter) return;
+        const settingsRevision = this.transcriptionControl.settingsRevision;
+        const operationRevision = this.operations.revision;
+
+        try {
+            const rawSettings = await this.adapter.getUiPreference('transcriptionSettings');
+            if (this.disposed || !this.initialized || this.transcriptionControl.settingsRevision !== settingsRevision
+                || this.operations.revision !== operationRevision) return;
+
+            // Flat legacy settings must be upgraded before applySettings reads nested fields.
+            runInAction(() => this.transcriptionControl.applySettings(
+                normalizeTranscriptionSettings(rawSettings) ?? DEFAULT_TRANSCRIPTION_SETTINGS));
+            const status = await this.adapter.getRemoteConnectionStatus();
+            if (this.disposed || !this.initialized || this.transcriptionControl.settingsRevision !== settingsRevision
+                || this.operations.revision !== operationRevision) return;
+            runInAction(() => this.transcriptionControl.setRemoteConnectionStatus(status));
+        } catch (error: unknown) {
+            console.error('Failed to load transcription settings', error);
+        }
+    }
+
+    private async runSettingsAction<T>(action: () => Promise<T>, failureMessage: string): Promise<CommandResult<T>> {
+        if (!this.adapter) return commandFailure('Transcription settings are not available.');
+        if (this.settingsActionPendingValue) return commandFailure('Wait for the current settings save to finish.');
+
+        runInAction(() => { this.settingsActionPendingValue = true; });
+        try {
+            return commandSuccess(await action());
+        } catch (error: unknown) {
+            console.error(failureMessage, error);
+            return commandFailure(failureMessage);
+        } finally {
+            runInAction(() => { this.settingsActionPendingValue = false; });
+        }
     }
 
     private acceptSession(session: SessionDetails): void {

@@ -9,6 +9,7 @@ import { WhisperModelManager } from './WhisperModelManager';
 import { WhisperServerApiClient } from './WhisperServerApiClient';
 import { WhisperServerProcess } from './WhisperServerProcess';
 import type { TranscriptionCallbacks } from './types';
+import type { TranscriptionAdapter } from './WhisperCppAdapter';
 import { normalizeChunk } from './utils';
 import type { StructuredTranscriptionResult } from './utils';
 import { failWindowsDevice, selectWindowsDevice, whisperDevices, type WindowsDevice } from '../windowsDevices';
@@ -24,7 +25,7 @@ interface WhisperServerParams {
     useGpu?: boolean;
 }
 
-export class Whisper {
+export class Whisper implements TranscriptionAdapter {
     private readonly apiClient: WhisperServerApiClient;
     private readonly modelManager: WhisperModelManager;
     private readonly serverProcess: WhisperServerProcess;

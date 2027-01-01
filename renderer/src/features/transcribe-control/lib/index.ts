@@ -1,2 +1,2 @@
 export { TranscribeControl } from '../src/ui/TranscribeControl/TranscribeControl';
-export { TranscriptionControlStore } from '../src/model/transcriptionControlStore';
+export { getRemoteBaseUrlError, isNonLocalHttpUrl, TranscriptionControlStore } from '../src/model/transcriptionControlStore';

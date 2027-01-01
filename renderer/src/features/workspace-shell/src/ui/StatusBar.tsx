@@ -1,5 +1,5 @@
 import { Box, Group, Text, UnstyledButton } from '@mantine/core';
-import { IconLock, IconTerminal } from '@tabler/icons-react';
+import { IconLock, IconTerminal, IconWorld } from '@tabler/icons-react';
 import { observer } from 'mobx-react-lite';
 import React from 'react';
 import { useAppStore } from 'renderer/src/AppContext';
@@ -16,6 +16,8 @@ export const StatusBar: React.FC<Props> = observer(({ isLogOpen, onToggleLog }) 
     const modelLabel = control.useCustomModelFile ?
         control.customModelFile?.fileName ?? 'Custom model' :
         control.model;
+    const isRemote = control.mode === 'remote';
+    const statusLabel = isRemote ? 'Remote' : modelLabel;
 
     return (
         <Group
@@ -32,14 +34,15 @@ export const StatusBar: React.FC<Props> = observer(({ isLogOpen, onToggleLog }) 
             }}
         >
             <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-                <IconLock size={14} aria-hidden={true} style={{ flexShrink: 0 }} />
+                {isRemote ? <IconWorld size={14} aria-hidden={true} style={{ flexShrink: 0 }} /> :
+                    <IconLock size={14} aria-hidden={true} style={{ flexShrink: 0 }} />}
                 <Text size="xs" c="var(--brand-color-text-secondary)" truncate="end">
-                    {'Runs offline. Audio never leaves this computer.'}
+                    {isRemote ? 'Remote transcription. Audio is sent to the configured server.' : 'Runs offline. Audio never leaves this computer.'}
                 </Text>
             </Group>
             <Box style={{ flex: 1 }} />
             <Text size="xs" c="var(--brand-color-text-secondary)" ff="var(--brand-font-family-code)" style={{ flexShrink: 0 }}>
-                {modelLabel}
+                {statusLabel}
             </Text>
             <UnstyledButton
                 onClick={onToggleLog}

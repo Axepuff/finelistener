@@ -2,7 +2,10 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { ObsidianApi } from './src/types/obsidian';
 import type { RecordingStartOptions } from './src/services/RecordingService';
 import type { FinalizeRecordingResult, RecoverableRecording, StartRecordingResult } from './src/types/recordingArchive';
-import type { TranscribeOpts, SessionTranscribeOpts, TranscriptionTextEvent, TranscriptionProgressEvent } from './src/types/transcription';
+import type {
+    TranscribeOpts, SessionTranscribeOpts, TranscriptionTextEvent, TranscriptionProgressEvent, TranscribeResult,
+    TranscriptionSettings, RemoteConnectionInput, RemoteConnectionStatus, RemoteConnectionTestResult,
+} from './src/types/transcription';
 import type { UiPreferenceKey, UiPreferenceValueMap } from './src/types/uiPreferences';
 import type { SessionDetails, SessionRawSpan, SessionSpeakerAssignment, SummaryGenerationResult, SummaryProgressEvent } from './src/types/sessions';
 import type { SessionAudioMode, SessionWaveformPeaks } from './src/types/sessions';
@@ -80,9 +83,17 @@ contextBridge.exposeInMainWorld('api', {
     isRecordingAvailable: () => ipcRenderer.invoke('recording:is-available'),
     listRecordingDevices: () => ipcRenderer.invoke('recording:list-devices'),
     revealDevAppInFinder: () => ipcRenderer.invoke('recording:reveal-dev-app'),
-    transcribeStream: (audioPath: string, opts: TranscribeOpts) => ipcRenderer.invoke('transcribeStream', audioPath, opts),
+    transcribeStream: (audioPath: string, opts: TranscribeOpts): Promise<TranscribeResult> =>
+        ipcRenderer.invoke('transcribeStream', audioPath, opts),
     transcribeSession: (sessionId: string, opts: SessionTranscribeOpts) => ipcRenderer.invoke('transcribe:session', sessionId, opts),
     stopTranscription: () => ipcRenderer.invoke('stop-transcription'),
+    saveTranscriptionSettings: (settings: TranscriptionSettings): Promise<TranscriptionSettings> =>
+        ipcRenderer.invoke('transcription:save-settings', settings),
+    getRemoteConnectionStatus: (): Promise<RemoteConnectionStatus> => ipcRenderer.invoke('transcription:remote-status'),
+    saveRemoteConnection: (input: RemoteConnectionInput): Promise<RemoteConnectionStatus> =>
+        ipcRenderer.invoke('transcription:remote-save', input),
+    testRemoteConnection: (input: RemoteConnectionInput, settings: TranscriptionSettings): Promise<RemoteConnectionTestResult> =>
+        ipcRenderer.invoke('transcription:remote-test', input, settings),
     getWhisperModels: () => ipcRenderer.invoke('whisper-models:list'),
     downloadWhisperModel: (modelName: string) => ipcRenderer.invoke('whisper-models:download', modelName),
     cancelWhisperModelDownload: (modelName: string) => ipcRenderer.invoke('whisper-models:cancel-download', modelName),

@@ -5,6 +5,7 @@ import React, { useState, type ReactNode } from 'react';
 import { useAppStore } from 'renderer/src/AppContext';
 import { formatSecondsReadable } from 'renderer/src/shared/lib';
 import { InlineAlert } from 'renderer/src/shared/InlineAlert';
+import { ElapsedTime } from 'renderer/src/shared/ElapsedTime';
 import { RemainingTime } from 'renderer/src/shared/RemainingTime';
 import type { ForegroundOperationKind } from 'renderer/src/stores/types';
 
@@ -62,7 +63,9 @@ export const TranscriptionProgress: React.FC = observer(() => {
     const [pendingStop, setPendingStop] = useState<StopOwner | null>(null);
     const [stopError, setStopError] = useState<StopFailure | null>(null);
     const isAnalyzing = store.operations.kind === 'analyzing-speakers';
-    const recognitionStarted = isAnalyzing || transcription.recognitionStarted;
+    const isRemoteTranscription = !isAnalyzing && transcription.runMode === 'remote'
+        && (transcription.isRunning || store.operations.kind === 'transcribing');
+    const recognitionStarted = isAnalyzing || transcription.recognitionStarted || isRemoteTranscription;
     const canStop = isAnalyzing || transcription.isRunning;
     const isFinalizing = !isAnalyzing && !transcription.isRunning;
     const transcriptionPercent = transcription.reportedProgress;
@@ -98,13 +101,20 @@ export const TranscriptionProgress: React.FC = observer(() => {
         <Box className="settings-panel">
             <Stack gap={20} className="settings-panel__scroll">
                 <Text component="h2" size="lg" fw={600} m={0}>{settings ? 'Transcription' : 'Speaker analysis'}</Text>
-                {!isAnalyzing && transcription.isRunning && <RemainingTime estimate={transcription.estimate} showStart={true} />}
+                {!isAnalyzing && transcription.isRunning && (isRemoteTranscription ?
+                    <ElapsedTime estimate={transcription.estimate} /> :
+                    <RemainingTime estimate={transcription.estimate} showStart={true} />)}
                 <ol className="transcription-progress__steps">
                     <Step number={1} label="Prepare audio" status={recognitionStarted ? 'done' : 'current'}>
                         <Text size="xs" c="dimmed">{recognitionStarted ? 'Done' : 'Getting audio ready…'}</Text>
                     </Step>
                     <Step number={2} label="Transcribe" status={isAnalyzing ? 'done' : recognitionStarted ? 'current' : 'pending'}>
-                        {isAnalyzing ? <Text size="xs" c="dimmed">Transcript saved</Text> : transcriptionPercent !== null ? (
+                        {isAnalyzing ? <Text size="xs" c="dimmed">Transcript saved</Text> : isRemoteTranscription ? (
+                            <>
+                                <Text size="xs" c="dimmed">Uploading audio and waiting for the final result…</Text>
+                                <Progress value={0} animated={true} size={4} aria-label="Remote transcription progress" />
+                            </>
+                        ) : transcriptionPercent !== null ? (
                             <>
                                 <Text size="xs" ff="var(--brand-font-family-code)">{Math.round(transcriptionPercent)}%</Text>
                                 <Progress value={transcriptionPercent} size={4} aria-label="Transcription progress" />
@@ -141,7 +151,7 @@ export const TranscriptionProgress: React.FC = observer(() => {
                         <Group gap={6} wrap="nowrap"><IconLock size={14} aria-hidden={true} /><Text size="sm" fw={600}>Settings for this run</Text></Group>
                         <dl>
                             <dt>Language</dt><dd>{languageLabel(options.language)}</dd>
-                            <dt>Model</dt><dd>{options.modelPath ? options.modelPath.split(/[/\\]/).pop() : options.model}</dd>
+                            <dt>Model</dt><dd>{options.mode === 'remote' ? 'Remote server' : options.modelPath ? options.modelPath.split(/[/\\]/).pop() : options.model}</dd>
                             <dt>Speakers</dt><dd>{settings.identifySpeakers ? `On · ${computeLabel[settings.speakerCompute]}` : 'Off'}</dd>
                             <dt>Range</dt><dd>{request.segment ? `${formatSecondsReadable(request.segment.start)} – ${formatSecondsReadable(request.segment.end)}` : 'Whole file'}</dd>
                             <dt>Audio version</dt><dd>{request.optimized ? 'Optimized' : 'Original'}</dd>

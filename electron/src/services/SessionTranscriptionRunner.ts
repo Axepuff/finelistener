@@ -59,6 +59,10 @@ export async function transcribeSessionSources(
         status: 'incomplete', settings,
         sources: tracks.map((track) => ({ source: track.source, status: 'pending', segments: [] })),
     };
+    if (opts.retryFailed && previousRun && (opts.mode ?? 'local') !== (previousRun.settings.mode ?? 'local')) {
+        // A deliberate Local fallback changes inference settings but keeps completed source results.
+        run.settings = { ...settings, optimized: previousRun.settings.optimized };
+    }
     const segment = run.settings.segment;
     if (typeof run.settings.language !== 'string' || (segment && (
         !Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start < 0 || segment.end <= segment.start

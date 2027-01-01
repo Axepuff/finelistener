@@ -1,12 +1,19 @@
-import { Whisper } from '../services/whisperServer/Whisper';
-import type { SessionTranscribeOpts, TranscribeOpts } from '../types/transcription';
+import type { SessionTranscribeOpts, TranscribeOpts, TranscriptionSettings } from '../types/transcription';
+import { DEFAULT_TRANSCRIPTION_SETTINGS, isTranscriptionSettings } from '../types/transcription';
 import type { SessionDetails } from '../types/sessions';
 import { resolveWhisperPaths } from '../utils/whisper';
 import type { TranscriptionCallbacks } from './whisperServer/types';
 import type { SessionsService } from './SessionsService';
 import { transcribeSessionSources, type SourcePass } from './SessionTranscriptionRunner';
 import type { StructuredTranscriptionResult } from './whisperServer/utils';
+import { WhisperCppAdapter, type RemoteApiKeyProvider, type TranscriptionAdapter } from './whisperServer/WhisperCppAdapter';
 import { formatActivityFailure } from '../utils/errorDetails';
+import { getUiPreferenceValue } from '../controllers/uiPreferencesController';
+
+interface TranscriptionServiceOptions {
+    settings?: TranscriptionSettings;
+    getRemoteApiKey?: RemoteApiKeyProvider;
+}
 
 export class TranscriptionService {
     public readonly ready: Promise<void>;
@@ -14,8 +21,9 @@ export class TranscriptionService {
     public get isBusy(): boolean {
         return this.activeOperation !== null;
     }
-    private readonly serverRunner: Whisper;
+    private readonly serverRunner: TranscriptionAdapter;
     private readonly callbacks: TranscriptionCallbacks;
+    private settings: TranscriptionSettings;
     private activeOperation: AbortController | null = null;
     private sourcePass: SourcePass | null = null;
     private operationFinished: Promise<void> = Promise.resolve();
@@ -24,35 +32,41 @@ export class TranscriptionService {
         this.stop();
     };
 
-    constructor(callbacks: TranscriptionCallbacks) {
+    constructor(callbacks: TranscriptionCallbacks, options: TranscriptionServiceOptions = {}) {
         this.callbacks = callbacks;
-        this.serverRunner = new Whisper({
+        const persisted = options.settings ?? getUiPreferenceValue('transcriptionSettings');
+        this.settings = isTranscriptionSettings(persisted) ? persisted : DEFAULT_TRANSCRIPTION_SETTINGS;
+        this.serverRunner = new WhisperCppAdapter(this.settings, {
             ...callbacks,
             onStdoutChunk: (event) => {
-                if (this.activeOperation?.signal.aborted) return;
+                if (!this.activeOperation || this.activeOperation.signal.aborted) return;
                 callbacks.onStdoutChunk?.(this.sourcePass ? {
                     ...event, source: this.sourcePass.source, offsetSec: this.sourcePass.offsetSec,
                 } : event);
             },
             onProgressPercent: (event) => {
-                if (this.activeOperation?.signal.aborted) return;
+                if (!this.activeOperation || this.activeOperation.signal.aborted) return;
                 const pass = this.sourcePass;
                 callbacks.onProgressPercent?.(pass ? {
                     ...event, source: pass.source, value: (pass.index * 100 + event.value) / pass.count,
                 } : event);
             },
-        });
+        }, { getRemoteApiKey: options.getRemoteApiKey });
         process.on('beforeExit', this.handleProcessExit);
         process.on('exit', this.handleProcessExit);
-        this.ready = this.init().catch((error: unknown) => {
-            if (error instanceof Error && error.name === 'AbortError') return;
-            if (process.platform !== 'win32') {
-                callbacks.onStderrChunk?.(`Failed to initialize transcription server: ${String(error)}`);
-                return;
-            }
-            console.error('Failed to initialize transcription server', error);
-            callbacks.onStderrChunk?.('Transcription is unavailable. Try again later.');
+        this.ready = this.settings.mode === 'remote' ? Promise.resolve() : this.init().catch((error: unknown) => {
+            this.handleInitializationError(error);
         });
+    }
+
+    public async applySettings(settings: TranscriptionSettings): Promise<void> {
+        if (!isTranscriptionSettings(settings)) throw new Error('Invalid transcription settings');
+        if (this.isBusy) throw new Error('Stop transcription before changing transcription settings');
+        const wasRemote = this.settings.mode === 'remote';
+        await this.serverRunner.setSettings?.(settings);
+        this.settings = settings;
+        // Restart the local server on the Remote -> Local switch; other Local edits stay lazy.
+        if (wasRemote && settings.mode === 'local') await this.init();
     }
 
     public async transcribe(audioPath: string, opts: TranscribeOpts): Promise<string> {
@@ -132,16 +146,29 @@ export class TranscriptionService {
     }
 
     public async recheckDevice(): Promise<void> {
-        if (process.platform === 'win32' && !this.isBusy) await this.init();
+        if (process.platform === 'win32' && !this.isBusy && this.settings.mode === 'local') await this.init();
     }
 
-    private async init() {
-        const { serverBinPath, modelPath, vadModelPath } = resolveWhisperPaths();
+    private async init(): Promise<void> {
+        if (this.settings.mode === 'remote') return;
+        const local = this.settings.local;
+        const customModelPath = local.useCustomModelFile ? local.customModelFilePath ?? undefined : undefined;
+        const { serverBinPath, modelPath, vadModelPath } = resolveWhisperPaths(local.model, customModelPath);
 
         await this.serverRunner.startServer({
             serverBinPath: serverBinPath,
             modelPath: modelPath,
             vadModelPath: vadModelPath,
         });
+    }
+
+    private handleInitializationError(error: unknown): void {
+        if (error instanceof Error && error.name === 'AbortError') return;
+        if (process.platform !== 'win32') {
+            this.callbacks.onStderrChunk?.(`Failed to initialize transcription server: ${String(error)}`);
+            return;
+        }
+        console.error('Failed to initialize transcription server', error);
+        this.callbacks.onStderrChunk?.('Transcription is unavailable. Try again later.');
     }
 }
