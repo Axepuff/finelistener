@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { TranscriptionControlStore } from './transcriptionControlStore';
+import { isNonLocalHttpUrl, TranscriptionControlStore } from './transcriptionControlStore';
+
+describe('isNonLocalHttpUrl', () => {
+    it('warns only for non-local HTTP', () => {
+        expect(isNonLocalHttpUrl('http://192.168.1.10:8000')).toBe(true);
+        expect(isNonLocalHttpUrl('http://localhost:8000')).toBe(false);
+        expect(isNonLocalHttpUrl('http://localhost.:8000')).toBe(false);
+        expect(isNonLocalHttpUrl('http://api.localhost:8000')).toBe(false);
+        expect(isNonLocalHttpUrl('http://[::1]:8000')).toBe(false);
+        expect(isNonLocalHttpUrl('https://example.com')).toBe(false);
+    });
+});
 
 describe('TranscriptionControlStore', () => {
     it('prepares downloaded and custom models with their configured options', () => {

@@ -86,6 +86,32 @@ export const Remote: Story = {
     },
 };
 
+export const RemoteHttpWarning: Story = {
+    play: async ({ canvas, canvasElement }) => {
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        const page = within(canvasElement.ownerDocument.body);
+        await userEvent.click(settings.getByRole('textbox', { name: 'Transcription mode' }));
+        await userEvent.click(await page.findByRole('option', { name: 'Remote' }));
+        const baseUrl = settings.getByRole('textbox', { name: 'Base URL' });
+        await userEvent.clear(baseUrl);
+        await userEvent.type(baseUrl, 'http://192.168.1.10:8000');
+        await expect(settings.getByRole('alert', { name: 'Unencrypted HTTP' })).toBeVisible();
+        await userEvent.clear(baseUrl);
+        await userEvent.type(baseUrl, 'http://localhost:8000');
+        await expect(settings.queryByRole('alert', { name: 'Unencrypted HTTP' })).not.toBeInTheDocument();
+    },
+};
+
+export const RemoteInitial: Story = {
+    play: async ({ canvas, loaded }) => {
+        const { store } = loaded.workspace as StoryWorkspace;
+        await store.setTranscriptionMode('remote');
+        const settings = within(canvas.getByRole('complementary', { name: 'Transcription settings' }));
+        await expect(settings.getByRole('textbox', { name: 'Base URL' })).toBeVisible();
+        await expect(settings.queryByRole('radio', { name: 'Base' })).not.toBeInTheDocument();
+    },
+};
+
 export const Failed: Story = { parameters: { scenario: 'settings-failed' } };
 
 export const Downloading: Story = {

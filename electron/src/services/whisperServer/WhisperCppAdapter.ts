@@ -17,6 +17,13 @@ export interface WhisperCppAdapterOptions {
     getRemoteApiKey?: RemoteApiKeyProvider;
 }
 
+export interface StartServerParams {
+    serverBinPath: string;
+    modelPath: string;
+    vadModelPath: string;
+    useGpu?: boolean;
+}
+
 export interface TranscriptionAdapter {
     transcribe(audioPath: string, opts: TranscribeOpts): Promise<string>;
     transcribeResult(
@@ -24,16 +31,30 @@ export interface TranscriptionAdapter {
         opts: TranscribeOpts,
         claimRetry?: () => boolean,
     ): Promise<StructuredTranscriptionResult>;
+    startServer(params: StartServerParams): Promise<void>;
+    setSettings?(settings: TranscriptionSettings): Promise<void>;
     stop(): boolean;
     shutdown(): Promise<void>;
 }
 
-interface StartServerParams {
-    serverBinPath: string;
-    modelPath: string;
-    vadModelPath: string;
-    useGpu?: boolean;
+interface RecognitionSettings {
+    language: string;
+    maxContext: number | null;
+    maxLen: number | null;
+    splitOnWord: boolean;
+    useVad: boolean;
+    microphoneGateEnabled: boolean;
 }
+
+const withRecognitionDefaults = (opts: TranscribeOpts, recognition: RecognitionSettings): TranscribeOpts => ({
+    ...opts,
+    language: opts.language || recognition.language,
+    maxContext: opts.maxContext ?? recognition.maxContext ?? undefined,
+    maxLen: opts.maxLen ?? recognition.maxLen ?? undefined,
+    splitOnWord: opts.splitOnWord ?? recognition.splitOnWord,
+    useVad: opts.useVad ?? recognition.useVad,
+    microphoneGateEnabled: opts.microphoneGateEnabled ?? recognition.microphoneGateEnabled,
+});
 
 export class RemoteWhisperCppAdapter implements TranscriptionAdapter {
     private readonly callbacks: TranscriptionCallbacks;
@@ -59,6 +80,10 @@ export class RemoteWhisperCppAdapter implements TranscriptionAdapter {
     public configure(settings: TranscriptionRemoteSettings): void {
         if (settings.baseUrl !== this.settings.baseUrl) this.client = this.createClient(settings.baseUrl);
         this.settings = settings;
+    }
+
+    public async startServer(): Promise<void> {
+        // Remote owns no process; the server manages its own model.
     }
 
     public async transcribe(audioPath: string, opts: TranscribeOpts): Promise<string> {
@@ -127,6 +152,9 @@ export class RemoteWhisperCppAdapter implements TranscriptionAdapter {
                     operation.signal.throwIfAborted();
                     this.callbacks.onProgressPercent?.({ runId: opts.runId, value: 100 });
                     operation.signal.throwIfAborted();
+                    // Single POST: the whole response arrives at once, so emit it as one chunk.
+                    this.callbacks.onStdoutChunk?.({ runId: opts.runId, chunk: result.text, reset: true });
+                    operation.signal.throwIfAborted();
                     return { text: result.text, segments: result.segments };
                 }
             } finally {
@@ -161,15 +189,7 @@ export class RemoteWhisperCppAdapter implements TranscriptionAdapter {
     }
 
     private withSavedDefaults(opts: TranscribeOpts): TranscribeOpts {
-        return {
-            ...opts,
-            language: opts.language || this.settings.language,
-            maxContext: opts.maxContext ?? this.settings.maxContext ?? undefined,
-            maxLen: opts.maxLen ?? this.settings.maxLen ?? undefined,
-            splitOnWord: opts.splitOnWord ?? this.settings.splitOnWord,
-            useVad: opts.useVad ?? this.settings.useVad,
-            microphoneGateEnabled: opts.microphoneGateEnabled ?? this.settings.microphoneGateEnabled,
-        };
+        return withRecognitionDefaults(opts, this.settings);
     }
 }
 
@@ -244,15 +264,9 @@ export class WhisperCppAdapter implements TranscriptionAdapter {
     private withLocalDefaults(opts: TranscribeOpts): TranscribeOpts {
         const local = this.settings.local;
         return {
-            ...opts,
-            language: opts.language || local.language,
+            ...withRecognitionDefaults(opts, local),
             model: opts.model ?? local.model,
             modelPath: opts.modelPath ?? (local.useCustomModelFile ? local.customModelFilePath ?? undefined : undefined),
-            maxContext: opts.maxContext ?? local.maxContext ?? undefined,
-            maxLen: opts.maxLen ?? local.maxLen ?? undefined,
-            splitOnWord: opts.splitOnWord ?? local.splitOnWord,
-            useVad: opts.useVad ?? local.useVad,
-            microphoneGateEnabled: opts.microphoneGateEnabled ?? local.microphoneGateEnabled,
         };
     }
 }

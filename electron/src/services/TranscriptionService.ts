@@ -6,7 +6,7 @@ import type { TranscriptionCallbacks } from './whisperServer/types';
 import type { SessionsService } from './SessionsService';
 import { transcribeSessionSources, type SourcePass } from './SessionTranscriptionRunner';
 import type { StructuredTranscriptionResult } from './whisperServer/utils';
-import { WhisperCppAdapter, type RemoteApiKeyProvider } from './whisperServer/WhisperCppAdapter';
+import { WhisperCppAdapter, type RemoteApiKeyProvider, type TranscriptionAdapter } from './whisperServer/WhisperCppAdapter';
 import { formatActivityFailure } from '../utils/errorDetails';
 import { getUiPreferenceValue } from '../controllers/uiPreferencesController';
 
@@ -21,7 +21,7 @@ export class TranscriptionService {
     public get isBusy(): boolean {
         return this.activeOperation !== null;
     }
-    private readonly serverRunner: WhisperCppAdapter;
+    private readonly serverRunner: TranscriptionAdapter;
     private readonly callbacks: TranscriptionCallbacks;
     private settings: TranscriptionSettings;
     private activeOperation: AbortController | null = null;
@@ -62,9 +62,11 @@ export class TranscriptionService {
     public async applySettings(settings: TranscriptionSettings): Promise<void> {
         if (!isTranscriptionSettings(settings)) throw new Error('Invalid transcription settings');
         if (this.isBusy) throw new Error('Stop transcription before changing transcription settings');
-        await this.serverRunner.setSettings(settings);
+        const wasRemote = this.settings.mode === 'remote';
+        await this.serverRunner.setSettings?.(settings);
         this.settings = settings;
-        // Local startup remains lazy after returning from Remote; transcribe starts it on demand.
+        // Restart the local server on the Remote -> Local switch; other Local edits stay lazy.
+        if (wasRemote && settings.mode === 'local') await this.init();
     }
 
     public async transcribe(audioPath: string, opts: TranscribeOpts): Promise<string> {

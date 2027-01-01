@@ -1,6 +1,7 @@
 import type { SessionDetails, SessionRawSpan, SessionSpeakerAssignment } from 'electron/src/types/sessions';
 import { defaultRecordingSummaryOptions, isRecordingSummaryOptions, sameRecordingSummaryOptions, type RecordingSummaryOptions } from '../../../electron/src/types/summaryOptions';
 import { supportsSummaryDraft } from '../../../electron/src/types/summaryModel';
+import { DEFAULT_TRANSCRIPTION_SETTINGS, normalizeTranscriptionSettings } from '../../../electron/src/types/transcription';
 import type { AnalyzeSpeakersOptions, RemoteConnectionTestResult, TranscriptionMode } from 'electron/src/types/transcription';
 import type { UiPreferenceKey, UiPreferenceValueMap } from 'electron/src/types/uiPreferences';
 import type { WhisperModelName } from 'electron/src/types/whisper';
@@ -1063,11 +1064,13 @@ export class AppStore {
         const operationRevision = this.operations.revision;
 
         try {
-            const settings = await this.adapter.getUiPreference('transcriptionSettings');
+            const rawSettings = await this.adapter.getUiPreference('transcriptionSettings');
             if (this.disposed || !this.initialized || this.transcriptionControl.settingsRevision !== settingsRevision
                 || this.operations.revision !== operationRevision) return;
 
-            runInAction(() => this.transcriptionControl.applySettings(settings));
+            // Flat legacy settings must be upgraded before applySettings reads nested fields.
+            runInAction(() => this.transcriptionControl.applySettings(
+                normalizeTranscriptionSettings(rawSettings) ?? DEFAULT_TRANSCRIPTION_SETTINGS));
             const status = await this.adapter.getRemoteConnectionStatus();
             if (this.disposed || !this.initialized || this.transcriptionControl.settingsRevision !== settingsRevision
                 || this.operations.revision !== operationRevision) return;

@@ -103,7 +103,10 @@ const TranscribeControl: React.FC = observer(() => {
                     data={[{ value: 'whisper-cpp', label: 'whisper.cpp' }]}
                     value={control.apiType}
                     disabled={Boolean(store.connectionSettingsBlockReason)}
-                    onChange={() => undefined}
+                    onChange={(value) => {
+                        if (value !== 'whisper-cpp') return;
+                        updateSettings((draft) => draft.setApiType(value));
+                    }}
                 />
                 <Select
                     w="100%"

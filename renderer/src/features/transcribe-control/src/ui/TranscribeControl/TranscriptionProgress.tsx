@@ -5,7 +5,8 @@ import React, { useState, type ReactNode } from 'react';
 import { useAppStore } from 'renderer/src/AppContext';
 import { formatSecondsReadable } from 'renderer/src/shared/lib';
 import { InlineAlert } from 'renderer/src/shared/InlineAlert';
-import { ElapsedTime, RemainingTime } from 'renderer/src/shared/RemainingTime';
+import { ElapsedTime } from 'renderer/src/shared/ElapsedTime';
+import { RemainingTime } from 'renderer/src/shared/RemainingTime';
 import type { ForegroundOperationKind } from 'renderer/src/stores/types';
 
 const speakerPhases = {

@@ -38,6 +38,7 @@ export function registerTranscriptionController(
 
     ipc.handle('transcription:save-settings', async (_event, settings: unknown) => {
         if (!isTranscriptionSettings(settings)) throw new Error('Invalid transcription settings');
+        if (service.isBusy) throw new Error('Stop transcription before changing transcription settings');
         return persistSettings(settings);
     });
     ipc.handle('transcription:remote-status', () => remoteConnections.getStatus(currentSettings().remote.baseUrl));

@@ -6,8 +6,10 @@ import { useAppStore } from 'renderer/src/AppContext';
 import { InlineAlert } from 'renderer/src/shared/InlineAlert';
 import { getRemoteBaseUrlError, isNonLocalHttpUrl } from '../../model/transcriptionControlStore';
 
+type Props = Record<never, never>;
+
 /** Edits the single saved remote connection without exposing its encrypted key. */
-export const RemoteConnectionSettings: React.FC = observer(() => {
+export const RemoteConnectionSettings: React.FC<Props> = observer(() => {
     const store = useAppStore();
     const control = store.transcriptionControl;
     const [apiKeyInput, setApiKeyInput] = useState<string | null>(null);
@@ -86,7 +88,10 @@ export const RemoteConnectionSettings: React.FC = observer(() => {
             </Button>
             {status?.hasApiKey || apiKeyInput !== null ? (
                 <Button size="compact-sm" variant="subtle" disabled={disabled}
-                    onClick={() => updateApiKey('')}>Remove saved key</Button>
+                    onClick={() => {
+                        setApiKeyInput(null);
+                        void store.saveRemoteConnection(baseUrl, '');
+                    }}>Remove saved key</Button>
             ) : null}
             {apiKeyInput !== null ? (
                 <Button size="compact-sm" variant="subtle" disabled={disabled}

@@ -107,12 +107,13 @@ export const parseStrictVerboseJson = (value: unknown): StructuredTranscriptionR
     if (!hasSpeech) return { text: '', segments: [] };
 
     const result = parseVerboseJson({ text: payload.text, segments });
-    const hasTimecodedSpeech = result.segments?.some((segment) =>
-        segment.text.trim().length > 0 && Number.isFinite(segment.startSec)
-        && segment.endSec !== null && Number.isFinite(segment.endSec));
-    if (!hasTimecodedSpeech) throw invalidRemoteResponse();
+    if (!hasTimecodedSpeech(result.segments)) throw invalidRemoteResponse();
     return { ...result, text: payload.text };
 };
+
+export const hasTimecodedSpeech = (segments: SessionTranscriptSegmentV1[] | undefined): boolean =>
+    segments?.some((segment) => segment.text.trim().length > 0 && Number.isFinite(segment.startSec)
+        && segment.endSec !== null && Number.isFinite(segment.endSec)) ?? false;
 
 export const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

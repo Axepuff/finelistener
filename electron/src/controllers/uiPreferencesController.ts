@@ -38,7 +38,7 @@ export function registerUiPreferencesController(ipc: IpcMain, _getMainWindow: ()
             throw new Error('Invalid ui preference key');
         }
 
-        return uiPreferencesStore.get(key);
+        return getUiPreferenceValue(key);
     });
 
     // IPC channel to persist a validated UI preference value into electron-store.

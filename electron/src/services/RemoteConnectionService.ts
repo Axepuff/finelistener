@@ -1,6 +1,7 @@
 import { safeStorage } from 'electron';
 import Store from 'electron-store';
 import { WhisperServerApiClient } from './whisperServer/WhisperServerApiClient';
+import { hasTimecodedSpeech } from './whisperServer/utils';
 import { connectionTestSpeechWavBase64 } from './connectionTestSpeech';
 import {
     isRemoteConnectionInput,
@@ -120,10 +121,7 @@ export class RemoteConnectionService {
             }, controller.signal);
 
             if (!result.ok) return { ok: false, message: `Remote server returned HTTP ${result.status}.` };
-            const hasTimecodedSpeech = result.text.trim().length > 0 && result.segments?.some((segment) =>
-                segment.text.trim().length > 0 && Number.isFinite(segment.startSec)
-                && segment.endSec !== null && Number.isFinite(segment.endSec));
-            if (!hasTimecodedSpeech) {
+            if (!result.text.trim() || !hasTimecodedSpeech(result.segments)) {
                 return { ok: false, message: 'Remote server did not return timecoded speech for the test sample.' };
             }
             return { ok: true, message: 'Connection successful. Remote transcription is ready.' };

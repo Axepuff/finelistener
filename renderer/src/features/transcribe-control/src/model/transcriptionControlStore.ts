@@ -40,8 +40,10 @@ export const isNonLocalHttpUrl = (value: string): boolean => {
     try {
         const url = new URL(value);
         if (url.protocol !== 'http:') return false;
-        const hostname = url.hostname.toLowerCase();
-        return hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname !== '::1' && hostname !== '[::1]';
+        // Node keeps IPv6 brackets in hostname; strip them and a trailing dot.
+        const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+        return hostname !== 'localhost' && !hostname.endsWith('.localhost')
+            && hostname !== '127.0.0.1' && hostname !== '::1';
     } catch {
         return false;
     }
@@ -237,6 +239,11 @@ export class TranscriptionControlStore {
     setMode(mode: TranscriptionMode): void {
         this.settingsRevisionValue += 1;
         this.modeValue = mode;
+    }
+
+    setApiType(apiType: TranscriptionApiType): void {
+        this.settingsRevisionValue += 1;
+        this.apiTypeValue = apiType;
     }
 
     setLanguage(language: string): void {

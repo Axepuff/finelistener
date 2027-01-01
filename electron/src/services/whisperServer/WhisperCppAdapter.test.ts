@@ -56,6 +56,14 @@ describe('RemoteWhisperCppAdapter', () => {
         expect(mocks.inference).toHaveBeenCalledTimes(1);
     });
 
+    it('emits the whole response as one text chunk when ready', async () => {
+        mocks.inference.mockResolvedValue({ ok: true, text: 'Hello', segments: [{ startSec: 0, endSec: 1, text: 'Hello' }] });
+        const onStdoutChunk = vi.fn();
+        const adapter = new RemoteWhisperCppAdapter(remoteSettings, { onStdoutChunk });
+        await adapter.transcribeResult('input.wav', { runId: 7, language: 'en' });
+        expect(onStdoutChunk).toHaveBeenCalledWith({ runId: 7, chunk: 'Hello', reset: true });
+    });
+
     it('reports cancellation when stopped during inference', async () => {
         mocks.inference.mockImplementation(async (_payload: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
             signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
